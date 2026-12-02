@@ -133,16 +133,16 @@ function UpdateFlow() {
         <p className="lead">Hi {info.recipientName}, {info.requesterName} would like an update on this task.</p>
         {summary}
         {info.message ? <div style={{ borderLeft: "3px solid var(--accent, #00A9B2)", padding: "4px 10px", marginBottom: 14, whiteSpace: "pre-wrap" }}>{info.message}</div> : null}
-        <div className="field">
-          <label>Has the task been resolved?</label>
-          <div style={{ display: "flex", flexDirection: "column", gap: 6, marginTop: 4 }}>
-            <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
-              <input type="radio" name="choice" checked={choice === "completed"} onChange={() => setChoice("completed")} /> Yes, the task is completed
-            </label>
-            <label style={{ display: "flex", gap: 8, alignItems: "center", fontWeight: 400 }}>
-              <input type="radio" name="choice" checked={choice === "update"} onChange={() => setChoice("update")} /> Not yet, I'll share an update
-            </label>
-          </div>
+        <div className="choicehead">Has the task been resolved?</div>
+        <div className="choicegrid" role="radiogroup" aria-label="Has the task been resolved?">
+          <button type="button" role="radio" aria-checked={choice === "completed"} className="choicecard" onClick={() => setChoice("completed")}>
+            <span className="choicedot" aria-hidden="true" />
+            <span><span className="choicetitle">Yes, it's completed</span><span className="choicesub">Send it to {info.requesterName} to confirm</span></span>
+          </button>
+          <button type="button" role="radio" aria-checked={choice === "update"} className="choicecard" onClick={() => setChoice("update")}>
+            <span className="choicedot" aria-hidden="true" />
+            <span><span className="choicetitle">Not yet</span><span className="choicesub">Share progress or a blocker</span></span>
+          </button>
         </div>
         {choice === "completed" ? (
           <div className="field">
@@ -156,8 +156,9 @@ function UpdateFlow() {
               <label htmlFor="note">Your update</label>
               <textarea id="note" value={note} onChange={(e) => setNote(e.target.value)} rows={4} maxLength={1000} placeholder={blocked ? "what is blocking you and what you are waiting on" : "what has moved, what is left, and when you expect to finish"} />
             </div>
-            <label style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
-              <input type="checkbox" checked={blocked} onChange={(e) => setBlocked(e.target.checked)} /> I'm blocked on this task
+            <label className="checkrow">
+              <input type="checkbox" checked={blocked} onChange={(e) => setBlocked(e.target.checked)} />
+              <span>I'm blocked on this task<span className="choicesub">The task moves to Blocked and your note becomes the blocker.</span></span>
             </label>
           </>
         )}
