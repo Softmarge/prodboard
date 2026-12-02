@@ -7,11 +7,15 @@ export const runtime = "nodejs";
 
 export const GET = withAuth(async (user) => {
   if (!isAdmin(user)) return error("Only an admin can view org settings.", 403);
-  const org = await prisma.organization.findUnique({ where: { id: user.oid }, select: { allowedDomains: true } });
-  return json({ allowedDomains: org?.allowedDomains ?? [] });
+  const org = await prisma.organization.findUnique({ where: { id: user.oid }, select: { allowedDomains: true, emailClassification: true } });
+  return json({ allowedDomains: org?.allowedDomains ?? [], emailClassification: org?.emailClassification ?? "Internal" });
 });
 
-const Patch = z.object({ allowedDomains: z.array(z.string().max(255)).max(50) });
+// Either setting can be saved on its own.
+const Patch = z.object({
+  allowedDomains: z.array(z.string().max(255)).max(50).optional(),
+  emailClassification: z.string().trim().min(1).max(40).optional(),
+});
 
 export const PATCH = withAuth(async (user, req) => {
   if (!isAdmin(user)) return error("Only an admin can change org settings.", 403);
@@ -19,9 +23,12 @@ export const PATCH = withAuth(async (user, req) => {
   try {
     data = Patch.parse(await req.json());
   } catch {
-    return error("Invalid domains.");
+    return error("Invalid settings. The classification label must be 1 to 40 characters.");
   }
-  const allowedDomains = normalizeDomains(data.allowedDomains);
-  await prisma.organization.update({ where: { id: user.oid }, data: { allowedDomains } });
-  return json({ ok: true, allowedDomains });
+  const patch: { allowedDomains?: string[]; emailClassification?: string } = {};
+  if (data.allowedDomains !== undefined) patch.allowedDomains = normalizeDomains(data.allowedDomains);
+  if (data.emailClassification !== undefined) patch.emailClassification = data.emailClassification.replace(/\s+/g, " ");
+  if (!Object.keys(patch).length) return error("Nothing to save.");
+  const org = await prisma.organization.update({ where: { id: user.oid }, data: patch, select: { allowedDomains: true, emailClassification: true } });
+  return json({ ok: true, allowedDomains: org.allowedDomains, emailClassification: org.emailClassification });
 });

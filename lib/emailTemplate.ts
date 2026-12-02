@@ -104,3 +104,90 @@ export function digestEmail(opts: {
   textLines.push(`Open ProdBoard: ${button.url}`);
   return { html, text: textLines.join("\n") };
 }
+
+// A manager's request for an update on one task. Carries the org's
+// classification label at the top and bottom, an intended-recipient notice, and
+// two buttons. The buttons only open a page; nothing changes until the owner
+// confirms there, so link scanners that pre-open emails cannot act on the task.
+export function updateRequestEmail(opts: {
+  origin: string;
+  classification: string;
+  recipientName: string;
+  recipientEmail: string;
+  requesterName: string;
+  taskTitle: string;
+  productName: string | null;
+  statusLabel: string;
+  dueDate: string | null; // already formatted
+  message: string | null;
+  completedUrl: string;
+  updateUrl: string;
+  expiresOn: string; // already formatted
+}): { subject: string; html: string; text: string } {
+  const o = opts;
+  const logo = `${o.origin}/prodboard-logo.png`;
+  const esc = (s: string) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  const cls = (o.classification || "Internal").trim();
+  const classBar = `<tr><td style="padding:6px 4px;text-align:center;color:#092950;font-size:11px;font-weight:700;letter-spacing:.6px;text-transform:uppercase">Classification: ${esc(cls)}</td></tr>`;
+  const row = (k: string, v: string) => `<tr><td style="padding:3px 12px 3px 0;color:#8a94a4;font-size:13px;white-space:nowrap;vertical-align:top">${esc(k)}</td><td style="padding:3px 0;color:#2b3340;font-size:13px">${esc(v)}</td></tr>`;
+  const details = [
+    o.productName ? row("Product", o.productName) : "",
+    row("Status", o.statusLabel),
+    o.dueDate ? row("Due", o.dueDate) : "",
+    row("Requested by", o.requesterName),
+  ].join("");
+  const messageBlock = o.message
+    ? `<tr><td style="padding:12px 0 2px"><div style="border-left:3px solid #00A9B2;padding:6px 12px;color:#2b3340;font-size:14px;line-height:1.5;white-space:pre-wrap">${esc(o.message)}</div></td></tr>`
+    : "";
+  const notice = `This email is meant for ${esc(o.recipientName)} (${esc(o.recipientEmail)}). If you are not the intended recipient, please do not act on it, delete it, and let the sender know.`;
+
+  const html = `<!doctype html>
+<html><body style="margin:0;background:#f4f6f8;padding:24px 12px;font-family:-apple-system,Segoe UI,Roboto,Helvetica,Arial,sans-serif">
+  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="max-width:520px;margin:0 auto">
+    ${classBar}
+    <tr><td style="padding:4px 4px 16px">
+      <img src="${logo}" alt="ProdBoard" height="28" style="height:28px;display:block;border:0" />
+    </td></tr>
+    <tr><td style="background:#ffffff;border:1px solid #e2e6ea;border-radius:14px;padding:26px 24px">
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0">
+        <tr><td style="font-size:20px;font-weight:700;color:#092950;padding-bottom:6px">Update requested</td></tr>
+        <tr><td style="padding:4px 0;color:#5a6678;font-size:14px;line-height:1.5">Hi ${esc(o.recipientName)}, ${esc(o.requesterName)} would like an update on this task. Has it been resolved?</td></tr>
+        <tr><td style="padding:12px 0 4px;font-size:16px;font-weight:700;color:#2b3340">${esc(o.taskTitle)}</td></tr>
+        <tr><td><table role="presentation" cellpadding="0" cellspacing="0">${details}</table></td></tr>
+        ${messageBlock}
+        <tr><td style="padding:18px 0 4px">
+          <a href="${esc(o.completedUrl)}" style="display:inline-block;background:#00A9B2;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 20px;border-radius:8px;margin:0 8px 8px 0">Task completed</a>
+          <a href="${esc(o.updateUrl)}" style="display:inline-block;background:#092950;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 20px;border-radius:8px;margin:0 0 8px 0">Not yet, share update</a>
+        </td></tr>
+        <tr><td style="padding:8px 0 0;color:#8a94a4;font-size:12px;line-height:1.5">Each button opens a short page where you confirm your answer. The link works once and expires on ${esc(o.expiresOn)}.</td></tr>
+      </table>
+    </td></tr>
+    <tr><td style="padding:16px 4px 4px;color:#5a6678;font-size:12px;line-height:1.5">${notice}</td></tr>
+    <tr><td style="padding:4px 4px 8px;color:#8a94a4;font-size:12px">ProdBoard &middot; <a href="${o.origin}" style="color:#0e7c84;text-decoration:none">prodboard.app</a></td></tr>
+    ${classBar}
+  </table>
+</body></html>`;
+
+  const text = [
+    `CLASSIFICATION: ${cls.toUpperCase()}`,
+    "",
+    `Hi ${o.recipientName}, ${o.requesterName} would like an update on this task. Has it been resolved?`,
+    "",
+    o.taskTitle,
+    o.productName ? `Product: ${o.productName}` : "",
+    `Status: ${o.statusLabel}`,
+    o.dueDate ? `Due: ${o.dueDate}` : "",
+    o.message ? `\nMessage: ${o.message}` : "",
+    "",
+    `Task completed: ${o.completedUrl}`,
+    `Not yet, share update: ${o.updateUrl}`,
+    "",
+    `The link works once and expires on ${o.expiresOn}.`,
+    "",
+    `This email is meant for ${o.recipientName} (${o.recipientEmail}). If you are not the intended recipient, please do not act on it, delete it, and let the sender know.`,
+    "",
+    `CLASSIFICATION: ${cls.toUpperCase()}`,
+  ].filter((l, i, a) => !(l === "" && a[i - 1] === "")).join("\n");
+
+  return { subject: `[${cls}] Update requested: ${o.taskTitle}`, html, text };
+}

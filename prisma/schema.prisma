@@ -32,8 +32,12 @@ model Organization {
   name        String   @unique
   teams       String[] // custom team/function names added beyond the defaults
   allowedDomains String[] @default([]) // email domains members must use; empty = all allowed
+  emailClassification String @default("Internal") // label shown on outbound task emails (e.g. Internal, Confidential)
   inviteToken String?  @unique // shareable token; anyone with the link joins this org
   createdAt   DateTime @default(now())
+
+  updateRequests UpdateRequest[]
+  ownerContacts  OwnerContact[]
 
   users         User[]
   products      Product[]
@@ -291,12 +295,58 @@ model Task {
 
   activities Activity[]
   highlights TaskHighlight[]
+  updateRequests UpdateRequest[]
 
   @@index([organizationId])
   @@index([productId])
   @@index([teamId])
   @@index([targetTeamId])
   @@index([parentTaskId])
+}
+
+// A manager's request for an update on a task, emailed to the task owner. The
+// owner answers through a single-use link (tokenHash) without signing in:
+// "completed" moves the task to In review, "update"/"blocked" add to its history.
+// A newer request for the same task supersedes older open ones.
+model UpdateRequest {
+  id              String       @id @default(cuid())
+  organizationId  String
+  organization    Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  taskId          String
+  task            Task         @relation(fields: [taskId], references: [id], onDelete: Cascade)
+  requestedById   String? // the manager who asked (user id)
+  requestedByName String
+  recipientUserId String? // the owner's account, when they have one
+  recipientName   String // the owner label on the task at the time
+  recipientEmail  String
+  message         String? // optional note from the requester
+  tokenHash       String       @unique // sha-256 of the emailed token
+  expiresAt       DateTime
+  supersededAt    DateTime? // a newer request for the same task replaced this one
+  respondedAt     DateTime?
+  responseType    String? // completed | update | blocked
+  responseNote    String?
+  onboardedUserId String? // account created from this request's onboarding offer
+  createdAt       DateTime     @default(now())
+
+  @@index([organizationId])
+  @@index([taskId, createdAt])
+}
+
+// A saved email for a free-text owner label that has no account yet, so update
+// requests can be re-sent without retyping it. Becomes moot once they sign up.
+model OwnerContact {
+  id               String       @id @default(cuid())
+  organizationId   String
+  organization     Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  nameKey          String // normalized owner label (trimmed, lowercase)
+  email            String
+  addedBy          String? // display name of who entered it
+  onboardDeclinedAt DateTime? // last "Not now" to the onboarding offer
+  createdAt        DateTime     @default(now())
+  updatedAt        DateTime     @updatedAt
+
+  @@unique([organizationId, nameKey])
 }
 
 // An in-app notification for one recipient (owner-done, confirm, send-back, assigned).

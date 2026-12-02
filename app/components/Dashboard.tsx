@@ -1467,6 +1467,7 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
             {task.blocker ? <><span className="k">Blocker</span><span className="v" style={{ color: "var(--s-overdue)" }}>{task.blocker}</span></> : null}
             <span className="k">Created by</span><span className="v">{task.createdBy || "-"} <span className="hint">{task.createdAt ? fmtTs(task.createdAt) : ""}</span></span>
           </div>
+          {!asOf && <RequestUpdateBox task={task} onSent={onPosted} />}
           {canWrite && awaiting && (
             <div className="confirmbox-inline">
               <div style={{ fontWeight: 600, marginBottom: 2 }}>Owner marked this done</div>
@@ -1550,6 +1551,93 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
       {confirmPost && <ConfirmAction title="Post this update?" message={<>Change the status of <b>{task.title}</b> from <b>{statusMeta(task.status).label}</b> to <b>{statusMeta(status).label}</b>?</>} confirmLabel="Post update" busy={busy} onConfirm={reallyPost} onCancel={() => { if (!busy) setConfirmPost(false); }} />}
       {confirmMarkDone && <ConfirmAction title="Mark as done?" message={<>Mark <b>{task.title}</b> as done and send it to the manager for confirmation?</>} confirmLabel="Mark done" busy={busy} onConfirm={() => { setConfirmMarkDone(false); ownerMarkDone(); }} onCancel={() => { if (!busy) setConfirmMarkDone(false); }} />}
     </>
+  );
+}
+
+// Request Update (F-TASK-10): ask the task owner for an update by email. Shows
+// the last request's state, and asks for the owner's email when the owner is a
+// free-text name with no account. Renders nothing for people who cannot request
+// and when there is no request history to show.
+type RequestSummary = {
+  canRequest: boolean; ownerLinked: boolean; ownerName: string; ownerEmail: string | null; contactEmail: string | null; cooldownUntil: string | null;
+  last: { createdAt: string; requestedByName: string; recipientName: string; recipientEmail: string; state: "open" | "responded" | "expired" | "superseded"; respondedAt: string | null; responseType: string | null } | null;
+};
+function daysAgo(iso: string) {
+  const d = Math.floor((Date.now() - +new Date(iso)) / 86_400_000);
+  return d <= 0 ? "today" : d === 1 ? "1 day ago" : `${d} days ago`;
+}
+function RequestUpdateBox({ task, onSent }: { task: Task; onSent: (msg: string) => void }) {
+  const [s, setS] = useState<RequestSummary | null>(null);
+  const [open, setOpen] = useState(false);
+  const [email, setEmail] = useState("");
+  const [message, setMessage] = useState("");
+  const [confirming, setConfirming] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  useEffect(() => {
+    let live = true;
+    api(`/api/tasks/${task.id}/request-update`).then((d: RequestSummary) => { if (live) { setS(d); setEmail(d.contactEmail || ""); } }).catch(() => {});
+    return () => { live = false; };
+  }, [task.id, task.ownerUserId]);
+  if (!s || (!s.canRequest && !s.last)) return null;
+
+  const to = s.ownerLinked ? (s.ownerEmail || "") : email.trim().toLowerCase();
+  function start() {
+    setErr("");
+    if (!s!.ownerLinked && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) { setErr("Enter the task owner's email."); return; }
+    setConfirming(true);
+  }
+  async function send() {
+    setBusy(true); setErr("");
+    try {
+      const d = await api(`/api/tasks/${task.id}/request-update`, { method: "POST", body: JSON.stringify({ email: s!.ownerLinked ? undefined : to, message: message.trim() || undefined }) });
+      setS(d); setOpen(false); setMessage(""); setConfirming(false);
+      onSent(`Update requested from ${d.ownerName || task.owner}`);
+    } catch (ex) { setErr((ex as Error).message); setConfirming(false); }
+    finally { setBusy(false); }
+  }
+
+  const l = s.last;
+  const lastLine = l ? (
+    l.state === "responded"
+      ? `Last update request ${daysAgo(l.createdAt)} by ${l.requestedByName}: ${l.recipientName} replied ${l.respondedAt ? daysAgo(l.respondedAt) : ""}${l.responseType === "completed" ? " (completed)" : l.responseType === "blocked" ? " (blocked)" : ""}.`
+      : l.state === "open"
+        ? `Update requested ${daysAgo(l.createdAt)} by ${l.requestedByName}, no reply yet.`
+        : `Update requested ${daysAgo(l.createdAt)} by ${l.requestedByName}, no reply (link ${l.state === "expired" ? "expired" : "replaced"}).`
+  ) : null;
+
+  return (
+    <div className="confirmbox-inline">
+      <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
+        <div style={{ fontWeight: 600, flex: 1 }}>Request update</div>
+        {s.canRequest && !open && !s.cooldownUntil ? <button className="btn sm" onClick={() => { setErr(""); setOpen(true); }}>Request update</button> : null}
+      </div>
+      {lastLine ? <div className="hint" style={{ marginTop: 4, color: l?.state === "open" ? "var(--s-overdue)" : undefined }}>{lastLine}</div> : <div className="hint" style={{ marginTop: 4 }}>Email {s.ownerName} asking whether this task is done, with buttons to confirm or share an update.</div>}
+      {s.canRequest && s.cooldownUntil && !open ? <div className="hint" style={{ marginTop: 4 }}>You can ask again after {fmtTs(s.cooldownUntil)}.</div> : null}
+      {open && (
+        <div style={{ marginTop: 8 }}>
+          {s.ownerLinked ? (
+            <div className="hint" style={{ marginBottom: 6 }}>Sends to {s.ownerName} ({s.ownerEmail}).</div>
+          ) : (
+            <div className="field" style={{ margin: "0 0 8px" }}>
+              <label>Enter task owner's email</label>
+              <input type="email" value={email} onChange={(e2) => setEmail(e2.target.value)} placeholder="name@company.com" />
+              <div className="hint" style={{ marginTop: 4 }}>“{task.owner}” has no ProdBoard account. The email is saved for next time and recorded in the task history. After replying they'll be offered an account.</div>
+            </div>
+          )}
+          <div className="field" style={{ margin: "0 0 8px" }}>
+            <label>Message (optional)</label>
+            <textarea value={message} onChange={(e2) => setMessage(e2.target.value)} rows={2} maxLength={1000} placeholder="anything specific you need to know" />
+          </div>
+          <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
+            <button className="btn ghost sm" onClick={() => { setOpen(false); setErr(""); }} disabled={busy}>Cancel</button>
+            <button className="btn primary sm" onClick={start} disabled={busy}>Send request</button>
+          </div>
+        </div>
+      )}
+      {err && <div className="err">{err}</div>}
+      {confirming && <ConfirmAction title="Send update request?" message={<>Email <b>{to}</b> asking for an update on <b>{task.title}</b>?</>} confirmLabel={busy ? "Sending…" : "Send"} busy={busy} onConfirm={send} onCancel={() => { if (!busy) setConfirming(false); }} />}
+    </div>
   );
 }
 
@@ -2771,6 +2859,9 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
   const [savingDomains, setSavingDomains] = useState(false);
   const [picked, setPicked] = useState<Set<string>>(new Set());
   const [reconBusy, setReconBusy] = useState(false);
+  const [classification, setClassification] = useState("Internal");
+  const [savedClassification, setSavedClassification] = useState("Internal");
+  const [savingClass, setSavingClass] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -2778,6 +2869,8 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
       setUsers(u.users || []);
       setDomains(o.allowedDomains || []);
       setSavedDomains(o.allowedDomains || []);
+      setClassification(o.emailClassification || "Internal");
+      setSavedClassification(o.emailClassification || "Internal");
     } catch (e) { flash((e as Error).message); } finally { setLoading(false); }
   }, [flash]);
   useEffect(() => { load(); }, [load]);
@@ -2802,6 +2895,17 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
       setSavedDomains(r.allowedDomains || []);
       flash((r.allowedDomains || []).length ? "Domain rule saved" : "Domain rule cleared (all domains allowed)");
     } catch (e) { flash((e as Error).message); } finally { setSavingDomains(false); }
+  }
+
+  async function saveClassification() {
+    const v = classification.trim();
+    if (!v) { flash("Enter a classification label, e.g. Internal."); return; }
+    setSavingClass(true);
+    try {
+      const r = await api("/api/admin/org", { method: "PATCH", body: JSON.stringify({ emailClassification: v }) });
+      setClassification(r.emailClassification); setSavedClassification(r.emailClassification);
+      flash("Email classification saved");
+    } catch (e) { flash((e as Error).message); } finally { setSavingClass(false); }
   }
 
   // Every non-admin whose email is outside the saved rule, whatever their
@@ -2884,6 +2988,16 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
                 </div>
               )}
             </>
+          )}
+
+          {/* Email classification */}
+          <div className="hint" style={{ fontWeight: 600, margin: "18px 0 4px" }}>Email classification</div>
+          <div className="hint" style={{ marginBottom: 8 }}>The label printed at the top and bottom of task emails sent outside the app, such as update requests (for example Internal, Confidential or Restricted).</div>
+          {loading ? <div className="hint">Loading…</div> : (
+            <div style={{ display: "flex", gap: 6 }}>
+              <input value={classification} onChange={(e) => setClassification(e.target.value)} maxLength={40} placeholder="Internal" style={{ flex: 1 }} />
+              <button className="btn primary sm" onClick={saveClassification} disabled={savingClass || classification.trim() === savedClassification}>{savingClass ? "Saving…" : "Save"}</button>
+            </div>
           )}
 
           {/* Member access */}

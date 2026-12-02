@@ -14,6 +14,7 @@ export const EMAIL_EVENTS: EmailEvent[] = [
   { key: "approved", label: "My proposed task is approved", types: ["approved"] },
   { key: "sendback", label: "My task is sent back for changes", types: ["sendback"] },
   { key: "confirm", label: "My task is confirmed complete", types: ["confirm"] },
+  { key: "update_reply", label: "An owner replies to my update request", types: ["update_reply", "member_joined"] },
 ];
 
 export const EMAIL_EVENT_KEYS = EMAIL_EVENTS.map((e) => e.key);
