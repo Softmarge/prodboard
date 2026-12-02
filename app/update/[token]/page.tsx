@@ -152,9 +152,9 @@ function UpdateFlow() {
           </div>
         ) : (
           <>
-            <div className="field">
+            <div className="field req">
               <label htmlFor="note">Your update</label>
-              <textarea id="note" value={note} onChange={(e) => setNote(e.target.value)} rows={4} maxLength={1000} placeholder={blocked ? "what is blocking you and what you are waiting on" : "what has moved, what is left, and when you expect to finish"} />
+              <textarea id="note" required aria-required="true" value={note} onChange={(e) => { setNote(e.target.value); if (err) setErr(""); }} rows={4} maxLength={1000} placeholder={blocked ? "what is blocking you and what you are waiting on" : "what has moved, what is left, and when you expect to finish"} />
             </div>
             <label className="checkrow">
               <input type="checkbox" checked={blocked} onChange={(e) => setBlocked(e.target.checked)} />
@@ -163,7 +163,8 @@ function UpdateFlow() {
           </>
         )}
         {err && <div className="err">{err}</div>}
-        <button className="btn primary" onClick={submit} disabled={busy} style={{ width: "100%", marginTop: 6 }}>
+        {choice === "update" && !note.trim() ? <div className="hint" style={{ marginBottom: 6 }}>Write your update to send it.</div> : null}
+        <button className="btn primary" onClick={submit} disabled={busy || (choice === "update" && !note.trim())} style={{ width: "100%", marginTop: 6 }}>
           {busy ? "Sending…" : choice === "completed" ? "Confirm task completed" : "Send update"}
         </button>
       </>
