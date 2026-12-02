@@ -589,7 +589,7 @@ export default function Dashboard({ me }: { me: Me }) {
       </div>
 
       {taskModal.open && (
-        <TaskModal editing={taskModal.editing} preProduct={taskModal.preProduct ?? null} preStatus={taskModal.preStatus ?? null} products={products} teamOptions={teamOptions} people={people} registered={registeredOwners} srList={srList} tasks={tasks}
+        <TaskModal editing={taskModal.editing} preProduct={taskModal.preProduct ?? null} preStatus={taskModal.preStatus ?? null} products={products} teamOptions={teamOptions} people={people} registered={registeredOwners} srList={srList} tasks={tasks} members={presence} isAdmin={me.role === "ADMIN"}
           ownerMode={!!taskModal.ownerCreate} meName={me.name} pickProducts={pickable} involvedIds={involvedProductIds}
           onClose={() => setTaskModal({ open: false, editing: null })}
           onAddTeam={async (name) => { try { const r = await api("/api/teams", { method: "POST", body: JSON.stringify({ name }) }); setTeams(r.teams); return r.teams as string[]; } catch (e) { flash((e as Error).message); return teamOptions; } }}
@@ -1184,8 +1184,8 @@ function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOp
 }
 
 // ---------------- Task modal ----------------
-function TaskModal({ editing, preProduct, preStatus, products, teamOptions, people, registered, srList, tasks, ownerMode = false, meName = "", pickProducts, involvedIds, onClose, onAddTeam, onSaved }: {
-  editing: Task | null; preProduct: string | null; preStatus: StatusKey | null; products: Product[]; teamOptions: string[]; people: string[]; registered: Set<string>; srList: string[]; tasks: Task[];
+function TaskModal({ editing, preProduct, preStatus, products, teamOptions, people, registered, srList, tasks, members = [], isAdmin = false, ownerMode = false, meName = "", pickProducts, involvedIds, onClose, onAddTeam, onSaved }: {
+  editing: Task | null; preProduct: string | null; preStatus: StatusKey | null; products: Product[]; teamOptions: string[]; people: string[]; registered: Set<string>; srList: string[]; tasks: Task[]; members?: PresenceMember[]; isAdmin?: boolean;
   ownerMode?: boolean; meName?: string; pickProducts?: Product[]; involvedIds?: Set<string>;
   onClose: () => void; onAddTeam: (name: string) => Promise<string[]>; onSaved: (msg: string) => void;
 }) {
@@ -1202,7 +1202,8 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
   const [context, setContext] = useState(editing?.context || "");
   const [productId, setProductId] = useState(editing?.productId || preProduct || liveProducts[0]?.id || "");
   const [ownerSel, setOwnerSel] = useState(editing?.owner || "");
-  const [ownerNew, setOwnerNew] = useState("");
+  const [ownerPicker, setOwnerPicker] = useState<null | "members" | "new">(null);
+  const [linkedLabels, setLinkedLabels] = useState<string[]>([]);
   const [reviewerSel, setReviewerSel] = useState(editing?.reviewer || "");
   const [reviewerNew, setReviewerNew] = useState("");
   const [team, setTeam] = useState(editing?.team || teamOptions[0] || "");
@@ -1220,14 +1221,19 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
   const lockProduct = !editing && !!preProduct;
   const [confirmExit, setConfirmExit] = useState(false);
 
-  const ownerExisting = people.includes(ownerSel);
+  // Owner choices: people with an account first, then names typed on tasks that
+  // have no account yet. A name linked from the picker counts as on ProdBoard.
+  const memberNames = useMemo(() => [...members.map((m) => m.name)].sort((a, b) => a.localeCompare(b)), [members]);
+  const isRegistered = (n: string) => { const k = n.trim().toLowerCase(); return registered.has(k) || linkedLabels.includes(k) || memberNames.some((m) => m.trim().toLowerCase() === k); };
+  const namedOnly = people.filter((o) => !memberNames.some((m) => m.trim().toLowerCase() === o.trim().toLowerCase()));
+  const ownerListed = !!ownerSel && (memberNames.includes(ownerSel) || namedOnly.includes(ownerSel));
 
   async function commitTeam() {
     const nm = teamNew.trim(); if (!nm) return;
     const next = await onAddTeam(nm); setTeams(next); setTeam(nm); setTeamTouched(true); setTeamNew(""); setShowTeamAdd(false);
   }
   async function save() {
-    const owner = ownerMode ? meName : (ownerSel === "__new__" ? ownerNew.trim() : ownerSel);
+    const owner = ownerMode ? meName : ownerSel.trim();
     const reviewer = reviewerSel === "__new__" ? reviewerNew.trim() : reviewerSel;
     const sr = srMode === "existing" ? srExisting : srMode === "new" ? srNew.trim() : "";
     if (!title.trim()) return setErr("Give the task a title.");
@@ -1247,8 +1253,8 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
   // Unsaved input guard: compare to the task being edited, or any typed content for a new task.
   const reviewerVal = reviewerSel === "__new__" ? reviewerNew.trim() : reviewerSel;
   const dirty = editing
-    ? (title !== (editing.title || "") || context !== (editing.context || "") || blocker !== (editing.blocker || "") || isoToYMD(editing.startDate) !== start || isoToYMD(editing.dueDate) !== due || status !== editing.status || priority !== priorityOf(editing) || (ownerSel && ownerSel !== editing.owner) || ownerNew.trim() !== "" || reviewerVal !== (editing.reviewer || ""))
-    : (!!title.trim() || !!context.trim() || !!blocker.trim() || !!ownerNew.trim() || !!srNew.trim() || !!due || (!!ownerSel && ownerSel !== "__new__") || !!reviewerVal);
+    ? (title !== (editing.title || "") || context !== (editing.context || "") || blocker !== (editing.blocker || "") || isoToYMD(editing.startDate) !== start || isoToYMD(editing.dueDate) !== due || status !== editing.status || priority !== priorityOf(editing) || (ownerSel && ownerSel !== editing.owner) || reviewerVal !== (editing.reviewer || ""))
+    : (!!title.trim() || !!context.trim() || !!blocker.trim() || !!srNew.trim() || !!due || !!ownerSel || !!reviewerVal);
   function requestClose() { if (dirty && !busy) setConfirmExit(true); else onClose(); }
 
   return (
@@ -1280,18 +1286,22 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
               <div className="field"><label>Owner</label><div className="hint" style={{ paddingTop: 7 }}>You ({meName})</div></div>
             ) : (
             <div className="field req"><label>Owner</label>
-              <select value={ownerExisting || ownerSel === "__new__" ? ownerSel : (ownerSel ? ownerSel : "")} onChange={(e) => setOwnerSel(e.target.value)}>
-                <option value="">Select owner</option>
-                {!ownerExisting && ownerSel && ownerSel !== "__new__" ? <option value={ownerSel}>{ownerSel}</option> : null}
-                {people.map((o) => { const reg = registered.has(o.trim().toLowerCase()); return <option key={o} value={o}>{reg ? `• ${o}` : o}</option>; })}
-                <option value="__new__">+ Add new owner</option>
-              </select>
-              {ownerSel && ownerSel !== "__new__" ? (
-                registered.has(ownerSel.trim().toLowerCase())
+              <div style={{ display: "flex", gap: 6 }}>
+                <select style={{ flex: 1, minWidth: 0 }} value={ownerSel} onChange={(e) => { const v = e.target.value; if (v === "__browse__") setOwnerPicker("members"); else if (v === "__new__") setOwnerPicker("new"); else setOwnerSel(v); }}>
+                  <option value="">Select owner</option>
+                  {ownerSel && !ownerListed ? <option value={ownerSel}>{ownerSel}</option> : null}
+                  {memberNames.length ? <optgroup label="On ProdBoard">{memberNames.map((o) => <option key={`m-${o}`} value={o}>{o}</option>)}</optgroup> : null}
+                  {namedOnly.length ? <optgroup label="Named only (no account yet)">{namedOnly.map((o) => <option key={`n-${o}`} value={o}>{o}</option>)}</optgroup> : null}
+                  <option value="__browse__">Browse people in your organization…</option>
+                  <option value="__new__">+ Add new owner</option>
+                </select>
+                <button type="button" className="btn sm" onClick={() => setOwnerPicker("members")} title="Browse people in your organization">Browse</button>
+              </div>
+              {ownerSel ? (
+                isRegistered(ownerSel)
                   ? <div className="ownerbadge on">On ProdBoard</div>
-                  : <div className="ownerbadge off">Not on ProdBoard yet · invite them so they can update it</div>
+                  : <div className="ownerbadge off">Not on ProdBoard yet · invite them{isAdmin ? ", or link this name to an account from Browse" : ""}</div>
               ) : null}
-              {ownerSel === "__new__" && <div style={{ marginTop: 6 }}><input value={ownerNew} onChange={(e) => setOwnerNew(e.target.value)} placeholder="New owner name" /></div>}
             </div>
             )}
             <div className="field req"><label>Team / function</label>
@@ -1329,12 +1339,154 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
         </div>
         <div className="dfoot"><button className="btn" onClick={requestClose}>Cancel</button><button className="btn primary" onClick={save} disabled={busy}>{busy ? "Saving…" : editing ? "Save changes" : "Create task"}</button></div>
       </div>
+      {ownerPicker && <OwnerPicker initialTab={ownerPicker} current={ownerSel} onClose={() => setOwnerPicker(null)}
+        onPick={(name) => { setOwnerSel(name); setOwnerPicker(null); if (!teamTouched && !editing) { const t = ownerTeam(name); if (t) setTeam(t); } }}
+        onLinked={(label) => setLinkedLabels((cur) => [...cur, label.trim().toLowerCase()])} />}
       {confirmExit && <ConfirmExit what={editing ? `your changes to “${editing.title}”` : "this new task"} saving={busy} onSave={() => { setConfirmExit(false); save(); }} onDiscard={onClose} onCancel={() => setConfirmExit(false)} />}
     </>
   );
 }
 
 // ---------------- Task drawer ----------------
+// ---------------- Owner picker ----------------
+// Opened from the task form's Owner field. Pick someone who already has an
+// account, reuse a name typed on other tasks, or add a new name. Admins can also
+// link a named owner to an existing account, which links all their tasks.
+type OwnerDir = { members: { id: string; name: string; email: string; aliases: string[] }[]; named: { label: string; count: number }[]; canLink: boolean };
+const initialsOf = (n: string) => n.trim().split(/\s+/).slice(0, 2).map((w) => w[0] || "").join("").toUpperCase() || "?";
+
+function OwnerPicker({ initialTab, current, onClose, onPick, onLinked }: {
+  initialTab: "members" | "new"; current: string; onClose: () => void; onPick: (name: string) => void; onLinked: (label: string) => void;
+}) {
+  const [dir, setDir] = useState<OwnerDir | null>(null);
+  const [loadErr, setLoadErr] = useState("");
+  const [tab, setTab] = useState<"members" | "named" | "new">(initialTab);
+  const [q, setQ] = useState("");
+  const [pick, setPick] = useState(current || "");
+  const [newName, setNewName] = useState("");
+  const [linkFor, setLinkFor] = useState<string | null>(null);
+  const [linkTo, setLinkTo] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState("");
+
+  const load = useCallback(async () => {
+    try { setDir(await api("/api/owners")); setLoadErr(""); } catch (e) { setLoadErr((e as Error).message); }
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") { e.stopPropagation(); onClose(); } };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, [onClose]);
+
+  const ql = q.trim().toLowerCase();
+  const members = (dir?.members || []).filter((m) => !ql || m.name.toLowerCase().includes(ql) || m.email.toLowerCase().includes(ql) || m.aliases.some((a) => a.toLowerCase().includes(ql)));
+  const named = (dir?.named || []).filter((n) => !ql || n.label.toLowerCase().includes(ql));
+
+  // A typed new name that is really someone already here.
+  const nn = newName.trim().toLowerCase();
+  const memberMatch = nn ? dir?.members.find((m) => m.name.toLowerCase() === nn || m.email.toLowerCase() === nn || m.aliases.some((a) => a.toLowerCase() === nn)) : undefined;
+  const namedMatch = nn ? dir?.named.find((n) => n.label.toLowerCase() === nn) : undefined;
+  const chosen = tab === "new" ? (memberMatch ? memberMatch.name : namedMatch ? namedMatch.label : newName.trim()) : pick;
+
+  function save() { if (chosen) onPick(chosen); }
+
+  async function link(label: string) {
+    if (!linkTo) return;
+    setBusy(true); setErr(""); setNote("");
+    try {
+      const r = await api("/api/owners", { method: "POST", body: JSON.stringify({ label, userId: linkTo }) });
+      const n = (r.owned || 0) + (r.reviewed || 0);
+      setNote(`Linked “${label}” to ${r.userName}. ${n} task${n === 1 ? "" : "s"} now show in their account.`);
+      onLinked(label); setLinkFor(null); setLinkTo(""); setPick(label); setTab("members");
+      await load();
+    } catch (e) { setErr((e as Error).message); }
+    setBusy(false);
+  }
+
+  const total = { members: dir?.members.length ?? 0, named: dir?.named.length ?? 0 };
+
+  return (
+    <div className="pickwrap" onClick={onClose}>
+      <div className="pickbox" role="dialog" aria-modal="true" aria-label="Choose an owner" onClick={(e) => e.stopPropagation()}>
+        <div className="dhead"><h2>Choose an owner</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>
+        <div className="pickhead">
+          <div className="segmented" style={{ display: "flex" }}>
+            <button type="button" style={{ flex: 1 }} aria-pressed={tab === "members"} onClick={() => setTab("members")}>On ProdBoard{dir ? ` (${total.members})` : ""}</button>
+            <button type="button" style={{ flex: 1 }} aria-pressed={tab === "named"} onClick={() => setTab("named")}>Named only{dir ? ` (${total.named})` : ""}</button>
+            <button type="button" style={{ flex: 1 }} aria-pressed={tab === "new"} onClick={() => setTab("new")}>+ New name</button>
+          </div>
+          {tab !== "new" && <input type="search" autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder={tab === "members" ? "Search by name or email" : "Search names"} />}
+        </div>
+        <div className="dbody pickbody">
+          {note && <div className="ownerbadge on" style={{ marginTop: 0, marginBottom: 8 }}>{note}</div>}
+          {err && <div className="err" style={{ marginBottom: 8 }}>{err}</div>}
+          {loadErr ? <div className="err">{loadErr}</div> : !dir ? <div className="hint">Loading people…</div> : tab === "members" ? (
+            <>
+              <div className="hint" style={{ marginBottom: 6 }}>People with a ProdBoard account in your organization. The task shows up in their My Tasks.</div>
+              {members.length === 0 ? (
+                <div className="hint" style={{ padding: 10 }}>No one matches. <button type="button" className="linkbtn" onClick={() => { setNewName(q); setTab("new"); }}>Add “{q || "a new name"}” instead</button></div>
+              ) : (
+                <div className="picklist">
+                  {members.map((m) => (
+                    <button type="button" key={m.id} className="pickrow" aria-pressed={pick === m.name || m.aliases.includes(pick)} onClick={() => setPick(m.name)} onDoubleClick={() => onPick(m.name)}>
+                      <span className="pickav">{initialsOf(m.name)}</span>
+                      <span className="pickmain"><span className="pickname">{m.name}</span><span className="picksub">{m.email}{m.aliases.length ? ` · also “${m.aliases.join("”, “")}”` : ""}</span></span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : tab === "named" ? (
+            <>
+              <div className="hint" style={{ marginBottom: 6 }}>Names typed on tasks that are not linked to an account yet.{dir.canLink ? " Link one to an account so every task under that name moves to the right person." : " An admin can link these to accounts."}</div>
+              {named.length === 0 ? <div className="hint" style={{ padding: 10 }}>{total.named ? "No names match." : "Every owner name is linked to an account."}</div> : (
+                <div className="picklist">
+                  {named.map((n) => (
+                    <div key={n.label}>
+                      <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+                        <button type="button" className="pickrow" style={{ flex: 1 }} aria-pressed={pick === n.label} onClick={() => setPick(n.label)} onDoubleClick={() => onPick(n.label)}>
+                          <span className="pickav muted">{initialsOf(n.label)}</span>
+                          <span className="pickmain"><span className="pickname">{n.label}</span><span className="picksub">{n.count} task{n.count === 1 ? "" : "s"} · no account</span></span>
+                        </button>
+                        {dir.canLink && linkFor !== n.label && <button type="button" className="btn ghost sm" onClick={() => { setLinkFor(n.label); setLinkTo(""); setErr(""); }}>Link to account</button>}
+                      </div>
+                      {dir.canLink && linkFor === n.label && (
+                        <div className="picklink">
+                          <select value={linkTo} onChange={(e) => setLinkTo(e.target.value)} style={{ flex: 1, minWidth: 0 }} autoFocus>
+                            <option value="">Choose the account for “{n.label}”…</option>
+                            {dir.members.map((m) => <option key={m.id} value={m.id}>{m.name} · {m.email}</option>)}
+                          </select>
+                          <button type="button" className="btn primary sm" disabled={!linkTo || busy} onClick={() => link(n.label)}>{busy ? "Linking…" : "Link"}</button>
+                          <button type="button" className="btn ghost sm" onClick={() => setLinkFor(null)}>Cancel</button>
+                        </div>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              )}
+            </>
+          ) : (
+            <div className="field" style={{ marginBottom: 0 }}>
+              <label>New owner name</label>
+              <input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && chosen) { e.preventDefault(); save(); } }} placeholder="e.g. Ada Obi, or a team like Marketing" />
+              {memberMatch ? <div className="ownerbadge on">{memberMatch.name} is already on ProdBoard ({memberMatch.email}). Saving uses their account.</div>
+                : namedMatch ? <div className="ownerbadge off">“{namedMatch.label}” is already on {namedMatch.count} task{namedMatch.count === 1 ? "" : "s"}. Saving reuses that name.</div>
+                : <div className="hint" style={{ marginTop: 4 }}>Check On ProdBoard first so you do not create a duplicate. A new name stays unlinked until they join or an admin links it.</div>}
+            </div>
+          )}
+        </div>
+        <div className="dfoot">
+          <span className="hint" style={{ marginRight: "auto", alignSelf: "center", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{chosen ? <>Owner: <b>{chosen}</b></> : "Nothing selected"}</span>
+          <button className="btn" onClick={onClose}>Cancel</button>
+          <button className="btn primary" onClick={save} disabled={!chosen}>Save</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, reviewerActing, meId, meName, members, onClose, onEdit, onPosted }: { task: Task; activity: Activity[]; dispName: (id: string | null) => string; asOf: string; canWrite: boolean; ownerActing: boolean; reviewerActing: boolean; meId: string; meName: string; members: PresenceMember[]; onClose: () => void; onEdit: (t: Task) => void; onPosted: (msg: string) => void; }) {
   const e = effectiveStatus(task, asOf || null, activity);
   const hist = activity.filter((a) => a.taskId === task.id).sort((a, b) => +new Date(b.ts) - +new Date(a.ts));
