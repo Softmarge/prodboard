@@ -7,14 +7,15 @@ export const runtime = "nodejs";
 
 export const GET = withAuth(async (user) => {
   if (!isAdmin(user)) return error("Only an admin can view org settings.", 403);
-  const org = await prisma.organization.findUnique({ where: { id: user.oid }, select: { allowedDomains: true, emailClassification: true } });
-  return json({ allowedDomains: org?.allowedDomains ?? [], emailClassification: org?.emailClassification ?? "Internal" });
+  const org = await prisma.organization.findUnique({ where: { id: user.oid }, select: { allowedDomains: true, emailClassification: true, requestUpdateByEmail: true } });
+  return json({ allowedDomains: org?.allowedDomains ?? [], emailClassification: org?.emailClassification ?? "Internal", requestUpdateByEmail: org?.requestUpdateByEmail ?? false });
 });
 
 // Either setting can be saved on its own.
 const Patch = z.object({
   allowedDomains: z.array(z.string().max(255)).max(50).optional(),
   emailClassification: z.string().trim().min(1).max(40).optional(),
+  requestUpdateByEmail: z.boolean().optional(),
 });
 
 export const PATCH = withAuth(async (user, req) => {
@@ -25,10 +26,11 @@ export const PATCH = withAuth(async (user, req) => {
   } catch {
     return error("Invalid settings. The classification label must be 1 to 40 characters.");
   }
-  const patch: { allowedDomains?: string[]; emailClassification?: string } = {};
+  const patch: { allowedDomains?: string[]; emailClassification?: string; requestUpdateByEmail?: boolean } = {};
   if (data.allowedDomains !== undefined) patch.allowedDomains = normalizeDomains(data.allowedDomains);
   if (data.emailClassification !== undefined) patch.emailClassification = data.emailClassification.replace(/\s+/g, " ");
+  if (data.requestUpdateByEmail !== undefined) patch.requestUpdateByEmail = data.requestUpdateByEmail;
   if (!Object.keys(patch).length) return error("Nothing to save.");
-  const org = await prisma.organization.update({ where: { id: user.oid }, data: patch, select: { allowedDomains: true, emailClassification: true } });
-  return json({ ok: true, allowedDomains: org.allowedDomains, emailClassification: org.emailClassification });
+  const org = await prisma.organization.update({ where: { id: user.oid }, data: patch, select: { allowedDomains: true, emailClassification: true, requestUpdateByEmail: true } });
+  return json({ ok: true, allowedDomains: org.allowedDomains, emailClassification: org.emailClassification, requestUpdateByEmail: org.requestUpdateByEmail });
 });

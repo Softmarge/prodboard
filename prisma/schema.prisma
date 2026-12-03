@@ -33,6 +33,7 @@ model Organization {
   teams       String[] // custom team/function names added beyond the defaults
   allowedDomains String[] @default([]) // email domains members must use; empty = all allowed
   emailClassification String @default("Internal") // label shown on outbound task emails (e.g. Internal, Confidential)
+  requestUpdateByEmail Boolean @default(false) // allow update requests to owners with no account (requester enters their email)
   inviteToken String?  @unique // shareable token; anyone with the link joins this org
   createdAt   DateTime @default(now())
 

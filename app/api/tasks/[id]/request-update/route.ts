@@ -31,14 +31,21 @@ function fmtDay(d: Date): string {
 async function summary(user: SessionUser, taskId: string) {
   const task = await prisma.task.findFirst({ where: { id: taskId, organizationId: user.oid } });
   if (!task) return null;
-  const [last, owner, contact] = await Promise.all([
+  const [last, owner, contact, org] = await Promise.all([
     prisma.updateRequest.findFirst({ where: { taskId: task.id }, orderBy: { createdAt: "desc" } }),
     task.ownerUserId ? prisma.user.findUnique({ where: { id: task.ownerUserId }, select: { name: true, email: true } }) : Promise.resolve(null),
     task.ownerUserId ? Promise.resolve(null) : prisma.ownerContact.findUnique({ where: { organizationId_nameKey: { organizationId: user.oid, nameKey: normName(task.owner) } }, select: { email: true } }),
+    prisma.organization.findUnique({ where: { id: user.oid }, select: { requestUpdateByEmail: true } }),
   ]);
+  // Stage 1 (always on): the owner has an account. Stage 2 (org switch, off by
+  // default): the owner has no account and the requester types their email.
+  const emailRequestsOn = !!org?.requestUpdateByEmail;
+  const allowed = (await mayRequest(user, task)) && task.status !== "COMPLETE" && task.ownerUserId !== user.uid;
   const cooldownUntil = last ? new Date(last.createdAt.getTime() + REQUEST_COOLDOWN_MS) : null;
   return {
-    canRequest: (await mayRequest(user, task)) && task.status !== "COMPLETE" && task.ownerUserId !== user.uid,
+    canRequest: allowed && (!!owner || emailRequestsOn),
+    needsLink: allowed && !owner && !emailRequestsOn,
+    isAdmin: isAdmin(user),
     ownerLinked: !!owner,
     ownerName: owner?.name || task.owner,
     ownerEmail: owner?.email || null,
@@ -89,7 +96,7 @@ export const POST = withAuth(async (user, req, params) => {
 
   if (!emailConfigured()) return error("Email is not configured on the server yet. Contact your admin.", 503);
 
-  const org = await prisma.organization.findUnique({ where: { id: user.oid }, select: { allowedDomains: true, emailClassification: true } });
+  const org = await prisma.organization.findUnique({ where: { id: user.oid }, select: { allowedDomains: true, emailClassification: true, requestUpdateByEmail: true } });
 
   // Work out who receives it.
   let recipientUserId: string | null = null;
@@ -103,6 +110,7 @@ export const POST = withAuth(async (user, req, params) => {
     recipientName = owner.name;
     recipientEmail = owner.email;
   } else {
+    if (!org?.requestUpdateByEmail) return error("This owner has no ProdBoard account. Link them to an account first. Emailing owners without an account is turned off for your organization.", 403);
     const raw = (data.email || "").trim().toLowerCase();
     if (!raw) return error("Enter the task owner's email.");
     if (!z.string().email().safeParse(raw).success) return error("That email address does not look right.");

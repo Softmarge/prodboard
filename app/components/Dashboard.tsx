@@ -1711,7 +1711,7 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
 // free-text name with no account. Renders nothing for people who cannot request
 // and when there is no request history to show.
 type RequestSummary = {
-  canRequest: boolean; ownerLinked: boolean; ownerName: string; ownerEmail: string | null; contactEmail: string | null; cooldownUntil: string | null;
+  canRequest: boolean; needsLink?: boolean; isAdmin?: boolean; ownerLinked: boolean; ownerName: string; ownerEmail: string | null; contactEmail: string | null; cooldownUntil: string | null;
   last: { createdAt: string; requestedByName: string; recipientName: string; recipientEmail: string; state: "open" | "responded" | "expired" | "superseded"; respondedAt: string | null; responseType: string | null } | null;
 };
 function daysAgo(iso: string) {
@@ -1731,7 +1731,7 @@ function RequestUpdateBox({ task, onSent }: { task: Task; onSent: (msg: string) 
     api(`/api/tasks/${task.id}/request-update`).then((d: RequestSummary) => { if (live) { setS(d); setEmail(d.contactEmail || ""); } }).catch(() => {});
     return () => { live = false; };
   }, [task.id, task.ownerUserId]);
-  if (!s || (!s.canRequest && !s.last)) return null;
+  if (!s || (!s.canRequest && !s.needsLink && !s.last)) return null;
 
   const to = s.ownerLinked ? (s.ownerEmail || "") : email.trim().toLowerCase();
   function start() {
@@ -1765,6 +1765,7 @@ function RequestUpdateBox({ task, onSent }: { task: Task; onSent: (msg: string) 
         {s.canRequest && !open && !s.cooldownUntil ? <button className="btn sm" onClick={() => { setErr(""); setOpen(true); }}>Request update</button> : null}
       </div>
       {lastLine ? <div className="hint" style={{ marginTop: 4, color: l?.state === "open" ? "var(--s-overdue)" : undefined }}>{lastLine}</div> : <div className="hint" style={{ marginTop: 4 }}>Email {s.ownerName} asking whether this task is done, with buttons to confirm or share an update.</div>}
+      {s.needsLink ? <div className="hint" style={{ marginTop: 4 }}>“{task.owner}” has no ProdBoard account yet. Link the owner to an account to request an update{s.isAdmin ? ", or turn on update requests to owners without an account in Org settings" : ""}.</div> : null}
       {s.canRequest && s.cooldownUntil && !open ? <div className="hint" style={{ marginTop: 4 }}>You can ask again after {fmtTs(s.cooldownUntil)}.</div> : null}
       {open && (
         <div style={{ marginTop: 8 }}>
@@ -3014,6 +3015,8 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
   const [classification, setClassification] = useState("Internal");
   const [savedClassification, setSavedClassification] = useState("Internal");
   const [savingClass, setSavingClass] = useState(false);
+  const [byEmail, setByEmail] = useState(false);
+  const [savingByEmail, setSavingByEmail] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -3023,6 +3026,7 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
       setSavedDomains(o.allowedDomains || []);
       setClassification(o.emailClassification || "Internal");
       setSavedClassification(o.emailClassification || "Internal");
+      setByEmail(!!o.requestUpdateByEmail);
     } catch (e) { flash((e as Error).message); } finally { setLoading(false); }
   }, [flash]);
   useEffect(() => { load(); }, [load]);
@@ -3058,6 +3062,15 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
       setClassification(r.emailClassification); setSavedClassification(r.emailClassification);
       flash("Email classification saved");
     } catch (e) { flash((e as Error).message); } finally { setSavingClass(false); }
+  }
+
+  async function toggleByEmail(on: boolean) {
+    setSavingByEmail(true); setByEmail(on);
+    try {
+      const r = await api("/api/admin/org", { method: "PATCH", body: JSON.stringify({ requestUpdateByEmail: on }) });
+      setByEmail(!!r.requestUpdateByEmail);
+      flash(r.requestUpdateByEmail ? "Update requests to owners without an account turned on" : "Update requests to owners without an account turned off");
+    } catch (e) { setByEmail(!on); flash((e as Error).message); } finally { setSavingByEmail(false); }
   }
 
   // Every non-admin whose email is outside the saved rule, whatever their
@@ -3150,6 +3163,18 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
               <input value={classification} onChange={(e) => setClassification(e.target.value)} maxLength={40} placeholder="Internal" style={{ flex: 1 }} />
               <button className="btn primary sm" onClick={saveClassification} disabled={savingClass || classification.trim() === savedClassification}>{savingClass ? "Saving…" : "Save"}</button>
             </div>
+          )}
+
+          {/* Update requests */}
+          <div className="hint" style={{ fontWeight: 600, margin: "18px 0 4px" }}>Update requests</div>
+          <div className="hint" style={{ marginBottom: 8 }}>Managers can always request an update from a task owner who has a ProdBoard account and is linked to the task.</div>
+          {loading ? <div className="hint">Loading…</div> : (
+            <label className="checkrow" style={{ marginBottom: 0 }}>
+              <input type="checkbox" checked={byEmail} disabled={savingByEmail} onChange={(e) => toggleByEmail(e.target.checked)} />
+              <span>Also allow requests to owners without an account
+                <span className="choicesub">The manager types the owner's email. The owner answers from the email and is offered a ProdBoard account. Off by default.</span>
+              </span>
+            </label>
           )}
 
           {/* Member access */}
