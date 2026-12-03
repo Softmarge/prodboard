@@ -17,9 +17,11 @@ type Info = {
   message: string | null;
   responseType: string | null;
   task: { title: string; product: string | null; status: string; dueDate: string | null };
-  canOnboard: boolean;
-  prefill: { firstName: string; surname: string; email: string };
+  account: Account;
+  details: Details | null;
 };
+type Account = "existing" | "can_join" | "ask_admin";
+type Details = { fullName: string; email: string; organization: string; team: string };
 
 function fmtDay(iso: string) {
   return new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
@@ -38,10 +40,9 @@ function UpdateFlow() {
   const [busy, setBusy] = useState(false);
   // after answering: thanks -> onboarding offer -> form | closed
   const [phase, setPhase] = useState<"answer" | "thanks" | "onboard" | "closed">("answer");
-  const [offer, setOffer] = useState(false);
+  const [account, setAccount] = useState<Account>("existing");
+  const [details, setDetails] = useState<Details | null>(null);
   const [answered, setAnswered] = useState<string | null>(null);
-  const [firstName, setFirstName] = useState("");
-  const [surname, setSurname] = useState("");
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [accepted, setAccepted] = useState(false);
@@ -57,7 +58,7 @@ function UpdateFlow() {
     });
     const d = await res.json().catch(() => ({}));
     if (!res.ok) return d.error || "Could not send your answer.";
-    setAnswered(d.responseType); setOffer(!!d.canOnboard); setPhase("thanks");
+    setAnswered(d.responseType); setAccount(d.account); setDetails(d.details || null); setPhase("thanks");
     return null;
   }
 
@@ -68,9 +69,8 @@ function UpdateFlow() {
         const d = await res.json().catch(() => ({}));
         if (!res.ok) { setLoadErr(d.error || "This link is not valid."); return; }
         setInfo(d);
-        setFirstName(d.prefill?.firstName || "");
-        setSurname(d.prefill?.surname || "");
-        if (d.state === "responded") { setAnswered(d.responseType); setOffer(!!d.canOnboard); setPhase("thanks"); return; }
+        setAccount(d.account); setDetails(d.details || null);
+        if (d.state === "responded") { setAnswered(d.responseType); setPhase("thanks"); return; }
         // One click from the email's "Task completed" button: record it right away.
         if (d.state === "open" && pre === "completed" && !autoTried.current) {
           autoTried.current = true;
@@ -99,7 +99,6 @@ function UpdateFlow() {
 
   async function onboard(e: React.FormEvent) {
     e.preventDefault();
-    if (!firstName.trim() || !surname.trim()) { setErr("Enter your first name and surname."); return; }
     const p = passwordProblem(password);
     if (p) { setErr(p); return; }
     if (password !== confirm) { setErr("Passwords do not match."); return; }
@@ -109,7 +108,7 @@ function UpdateFlow() {
       const res = await fetch(`/api/update-request/${encodeURIComponent(token)}/onboard`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ firstName, surname, password, acceptedTerms: accepted }),
+        body: JSON.stringify({ password, acceptedTerms: accepted }),
       });
       const d = await res.json().catch(() => ({}));
       if (!res.ok) { setErr(d.error || "Could not create your account."); setBusy(false); return; }
@@ -188,17 +187,22 @@ function UpdateFlow() {
     );
   }
 
-  if (phase === "onboard") {
+  if (phase === "onboard" && details) {
+    const row = (k: string, v: string) => (
+      <div className="lockrow"><span className="k">{k}</span><span className="v">{v || "Not set"}</span></div>
+    );
     return (
       <>
-        <h1>Set up your ProdBoard account</h1>
-        <p className="lead">You'll see every task assigned to you and can update them directly.</p>
+        <h1>Create your ProdBoard account</h1>
+        <p className="lead">Your details are set up already. Just choose a password.</p>
+        <div className="lockcard" aria-label="Your account details">
+          {row("Full name", details.fullName)}
+          {row("Email", details.email)}
+          {row("Organization", details.organization)}
+          {row("Team", details.team)}
+        </div>
+        <div className="hint" style={{ margin: "6px 0 14px" }}>Something not right? Contact your organization admin to correct it before you continue.</div>
         <form onSubmit={onboard}>
-          <div className="field"><label>Email</label><input value={info.prefill.email} disabled /></div>
-          <div style={{ display: "flex", gap: 8 }}>
-            <div className="field" style={{ flex: 1 }}><label htmlFor="fn">First name</label><input id="fn" value={firstName} onChange={(e) => setFirstName(e.target.value)} autoComplete="given-name" /></div>
-            <div className="field" style={{ flex: 1 }}><label htmlFor="sn">Surname</label><input id="sn" value={surname} onChange={(e) => setSurname(e.target.value)} autoComplete="family-name" /></div>
-          </div>
           <div className="field">
             <label htmlFor="pw">Password</label>
             <PasswordInput id="pw" autoComplete="new-password" value={password} onChange={setPassword} />
@@ -208,8 +212,8 @@ function UpdateFlow() {
             <label htmlFor="pw2">Confirm password</label>
             <PasswordInput id="pw2" autoComplete="new-password" value={confirm} onChange={setConfirm} />
           </div>
-          <label style={{ display: "flex", gap: 8, alignItems: "flex-start", marginBottom: 10, fontSize: 13 }}>
-            <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} style={{ marginTop: 3 }} />
+          <label className="checkrow" style={{ fontSize: 13 }}>
+            <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} />
             <span>I agree to the <a href="/terms" target="_blank" rel="noopener noreferrer">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span>
           </label>
           {err && <div className="err">{err}</div>}
@@ -231,17 +235,30 @@ function UpdateFlow() {
       <h1>Thank you</h1>
       {summary}
       <div className="banner-ok">{thanks}</div>
-      {phase === "thanks" && offer ? (
-        <div style={{ marginTop: 16 }}>
-          <div style={{ fontWeight: 600, marginBottom: 4 }}>Want to track and manage your tasks on ProdBoard?</div>
-          <div className="hint" style={{ marginBottom: 10 }}>See everything assigned to you, post updates and mark tasks done yourself. It takes under a minute.</div>
-          <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn primary" onClick={() => { setErr(""); setPhase("onboard"); }} disabled={busy}>Yes, set me up</button>
-            <button className="btn ghost" onClick={notNow} disabled={busy}>Not now</button>
-          </div>
+      {phase === "closed" ? (
+        <div className="hint" style={{ marginTop: 12 }}>You can close this page.</div>
+      ) : account === "can_join" && details ? (
+        <div className="joincard">
+          <div className="jointitle">Track your tasks on ProdBoard</div>
+          <ul className="joinlist">
+            <li>See every task assigned to you in one place</li>
+            <li>Post updates and mark tasks done yourself</li>
+            <li>Your account is ready. Just set a password</li>
+          </ul>
+          <button className="btn primary" style={{ width: "100%" }} onClick={() => { setErr(""); setPhase("onboard"); }} disabled={busy}>Join ProdBoard</button>
+          <button className="btn ghost sm" style={{ width: "100%", marginTop: 6 }} onClick={notNow} disabled={busy}>Not now</button>
+        </div>
+      ) : account === "existing" ? (
+        <div className="joincard">
+          <div className="jointitle">You're on ProdBoard</div>
+          <div className="hint" style={{ marginBottom: 10 }}>Sign in to see this task and everything else assigned to you.</div>
+          <Link href="/login" className="btn primary" style={{ display: "block", width: "100%", textAlign: "center", textDecoration: "none" }}>Sign in to ProdBoard</Link>
         </div>
       ) : (
-        <div className="hint" style={{ marginTop: 12 }}>You can close this page.{!offer && phase === "thanks" ? <> Already on ProdBoard? <Link href="/login">Sign in</Link>.</> : null}</div>
+        <div className="joincard">
+          <div className="jointitle">Want to use ProdBoard?</div>
+          <div className="hint">Ask your organization admin for an invite to track and update your tasks.</div>
+        </div>
       )}
     </>
   );

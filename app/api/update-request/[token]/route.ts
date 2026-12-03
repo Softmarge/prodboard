@@ -2,7 +2,7 @@ import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { json, error } from "@/lib/api";
 import { rateLimit, tooMany, clientIp, LIMITS } from "@/lib/ratelimit";
-import { findByToken, requestState, canOfferOnboarding, splitName, STATUS_LABELS } from "@/lib/updateRequest";
+import { findByToken, requestState, accountStatus, onboardingDetails, STATUS_LABELS } from "@/lib/updateRequest";
 
 export const runtime = "nodejs";
 
@@ -16,7 +16,7 @@ export async function GET(req: Request, { params }: { params: { token: string } 
   const r = await findByToken(params.token);
   if (!r) return error("This link is not valid. Ask the sender for a new one.", 404);
   const product = r.task.productId ? await prisma.product.findUnique({ where: { id: r.task.productId }, select: { name: true, type: true } }) : null;
-  const { firstName, surname } = splitName(r.recipientName);
+  const account = await accountStatus(r);
   return json({
     state: requestState(r),
     recipientName: r.recipientName,
@@ -29,8 +29,8 @@ export async function GET(req: Request, { params }: { params: { token: string } 
       status: STATUS_LABELS[r.task.status] || r.task.status,
       dueDate: r.task.dueDate ? r.task.dueDate.toISOString() : null,
     },
-    canOnboard: await canOfferOnboarding(r),
-    prefill: { firstName, surname, email: r.recipientEmail },
+    account,
+    details: account === "can_join" ? await onboardingDetails(r) : null,
   });
 }
 
@@ -101,5 +101,6 @@ export async function POST(req: Request, { params }: { params: { token: string }
     await notifyTask(oid, { taskId: task.id, type: "update_reply", text: `${author} ${blocked ? "reported a blocker on" : "shared an update on"} “${task.title}”`, to: [r.requestedById], includePm: true, excludeUserId: r.recipientUserId || undefined });
   }
 
-  return json({ ok: true, responseType, canOnboard: await canOfferOnboarding(r) });
+  const account = await accountStatus(r);
+  return json({ ok: true, responseType, account, details: account === "can_join" ? await onboardingDetails(r) : null });
 }

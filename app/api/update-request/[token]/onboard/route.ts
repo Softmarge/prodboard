@@ -6,13 +6,12 @@ import { passwordProblem } from "@/lib/password";
 import { domainAllowed } from "@/lib/domains";
 import { normName } from "@/lib/owner";
 import { rateLimit, tooMany, clientIp, LIMITS } from "@/lib/ratelimit";
-import { findByToken } from "@/lib/updateRequest";
+import { findByToken, splitName } from "@/lib/updateRequest";
 
 export const runtime = "nodejs";
 
+// Name, organization and team come from the request and cannot be changed here.
 const Body = z.object({
-  firstName: z.string().trim().min(1).max(80),
-  surname: z.string().trim().min(1).max(80),
   password: z.string().max(200),
   acceptedTerms: z.boolean().optional(),
 });
@@ -25,7 +24,7 @@ export async function POST(req: Request, { params }: { params: { token: string }
   const rl = await rateLimit("updreq", clientIp(req), LIMITS.verify);
   if (!rl.ok) return tooMany(rl.retryAfter);
   let data;
-  try { data = Body.parse(await req.json()); } catch { return error("Fill in your first name, surname and a password."); }
+  try { data = Body.parse(await req.json()); } catch { return error("Enter a password."); }
   const pw = passwordProblem(data.password);
   if (pw) return error(pw);
   if (data.acceptedTerms !== true) return error("Please accept the Terms of Service and Privacy Policy to continue.");
@@ -42,12 +41,12 @@ export async function POST(req: Request, { params }: { params: { token: string }
   if (!org) return error("This link is not valid.", 404);
   if (!domainAllowed(email, org.allowedDomains)) return error("Your email domain is not allowed in this organization. Ask your manager for an invite.", 403);
 
-  const firstName = data.firstName.trim();
-  const surname = data.surname.trim();
+  const { firstName, surname } = splitName(r.recipientName);
+  if (!firstName) return error("Your name is missing on this task. Contact your organization admin to set it up.", 400);
   const displayName = firstName;
   const { nameTaken } = await import("@/lib/names");
   if (await nameTaken(org.id, displayName)) {
-    return error(`Someone in this organization already uses the name “${displayName}”. Enter your first name as you'd like it shown (for example with an initial).`, 409);
+    return error(`Someone in this organization already uses the name “${displayName}”. Contact your organization admin so they can set up your account.`, 409);
   }
 
   const label = r.recipientName.trim();
@@ -57,7 +56,7 @@ export async function POST(req: Request, { params }: { params: { token: string }
       email,
       name: displayName,
       firstName,
-      surname,
+      surname: surname || null,
       passwordHash,
       role: "TASK_OWNER",
       organizationId: org.id,

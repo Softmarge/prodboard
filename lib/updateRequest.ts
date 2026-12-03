@@ -1,6 +1,7 @@
 import crypto from "crypto";
 import { prisma } from "@/lib/db";
 import { normName } from "@/lib/owner";
+import { domainAllowed } from "@/lib/domains";
 
 // Request Update (F-TASK-10). A manager asks a task owner for an update; the
 // owner answers through a single-use emailed link without signing in.
@@ -43,18 +44,37 @@ export async function findByToken(token: string) {
   });
 }
 
-// May this recipient be offered a ProdBoard account? Only when they have none
-// (by email or by the request's linked user) and have not said "Not now" lately.
-export async function canOfferOnboarding(r: { organizationId: string; recipientUserId: string | null; recipientEmail: string; recipientName: string; onboardedUserId: string | null }): Promise<boolean> {
-  if (r.recipientUserId || r.onboardedUserId) return false;
-  const existing = await prisma.user.findUnique({ where: { email: r.recipientEmail.toLowerCase() }, select: { id: true } });
-  if (existing) return false;
-  const contact = await prisma.ownerContact.findUnique({
-    where: { organizationId_nameKey: { organizationId: r.organizationId, nameKey: normName(r.recipientName) } },
-    select: { onboardDeclinedAt: true },
-  });
-  if (contact?.onboardDeclinedAt && Date.now() - contact.onboardDeclinedAt.getTime() < ONBOARD_SNOOZE_MS) return false;
-  return true;
+// Where the owner stands with ProdBoard after answering:
+// - "existing": they already have an account (sign in)
+// - "can_join": no account, and their email is allowed in the organization
+// - "ask_admin": no account, but their email domain is not allowed here
+export type AccountStatus = "existing" | "can_join" | "ask_admin";
+
+export async function accountStatus(r: { organizationId: string; recipientUserId: string | null; recipientEmail: string; onboardedUserId: string | null }): Promise<AccountStatus> {
+  if (r.recipientUserId || r.onboardedUserId) return "existing";
+  const email = r.recipientEmail.trim().toLowerCase();
+  const existing = await prisma.user.findUnique({ where: { email }, select: { id: true } });
+  if (existing) return "existing";
+  const org = await prisma.organization.findUnique({ where: { id: r.organizationId }, select: { allowedDomains: true } });
+  return domainAllowed(email, org?.allowedDomains) ? "can_join" : "ask_admin";
+}
+
+// The fixed details a new account gets when created from an update request.
+// The owner cannot edit these; corrections go through their org admin.
+export async function onboardingDetails(r: { organizationId: string; recipientName: string; recipientEmail: string; task: { teamId: string | null; team: string } }) {
+  const [org, team] = await Promise.all([
+    prisma.organization.findUnique({ where: { id: r.organizationId }, select: { name: true } }),
+    r.task.teamId ? prisma.team.findUnique({ where: { id: r.task.teamId }, select: { name: true } }) : Promise.resolve(null),
+  ]);
+  const { firstName, surname } = splitName(r.recipientName);
+  return {
+    fullName: r.recipientName.trim(),
+    firstName,
+    surname,
+    email: r.recipientEmail.trim().toLowerCase(),
+    organization: org?.name || "",
+    team: team?.name || r.task.team || "",
+  };
 }
 
 // Split an owner label like "Tunde Bakare" into a first name and surname for
