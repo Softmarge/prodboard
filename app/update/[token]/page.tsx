@@ -1,5 +1,5 @@
 "use client";
-import { Suspense, useEffect, useState } from "react";
+import { Suspense, useEffect, useRef, useState } from "react";
 import { useParams, useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import BrandLogo from "@/app/components/BrandLogo";
@@ -45,6 +45,21 @@ function UpdateFlow() {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [accepted, setAccepted] = useState(false);
+  const [autoSending, setAutoSending] = useState(false);
+  const autoTried = useRef(false); // send the one-click answer at most once
+
+  // Send the owner's answer. Shared by the form and the one-click "Task completed" link.
+  async function send(action: "completed" | "update", text: string, isBlocked: boolean): Promise<string | null> {
+    const res = await fetch(`/api/update-request/${encodeURIComponent(token)}`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, note: text || undefined, blocked: action === "update" ? isBlocked : undefined }),
+    });
+    const d = await res.json().catch(() => ({}));
+    if (!res.ok) return d.error || "Could not send your answer.";
+    setAnswered(d.responseType); setOffer(!!d.canOnboard); setPhase("thanks");
+    return null;
+  }
 
   useEffect(() => {
     (async () => {
@@ -55,7 +70,15 @@ function UpdateFlow() {
         setInfo(d);
         setFirstName(d.prefill?.firstName || "");
         setSurname(d.prefill?.surname || "");
-        if (d.state === "responded") { setAnswered(d.responseType); setOffer(!!d.canOnboard); setPhase("thanks"); }
+        if (d.state === "responded") { setAnswered(d.responseType); setOffer(!!d.canOnboard); setPhase("thanks"); return; }
+        // One click from the email's "Task completed" button: record it right away.
+        if (d.state === "open" && pre === "completed" && !autoTried.current) {
+          autoTried.current = true;
+          setAutoSending(true);
+          const problem = await send("completed", "", false).catch(() => "Network error. Try again.");
+          if (problem) setErr(problem);
+          setAutoSending(false);
+        }
       } catch { setLoadErr("Network error. Refresh to try again."); }
     })();
   }, [token]);
@@ -63,16 +86,9 @@ function UpdateFlow() {
   async function submit() {
     if (choice === "update" && !note.trim()) { setErr("Type your update first."); return; }
     setErr(""); setBusy(true);
-    try {
-      const res = await fetch(`/api/update-request/${encodeURIComponent(token)}`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ action: choice, note: note.trim() || undefined, blocked: choice === "update" ? blocked : undefined }),
-      });
-      const d = await res.json().catch(() => ({}));
-      if (!res.ok) { setErr(d.error || "Could not send your answer."); setBusy(false); return; }
-      setAnswered(d.responseType); setOffer(!!d.canOnboard); setPhase("thanks"); setBusy(false);
-    } catch { setErr("Network error. Try again."); setBusy(false); }
+    const problem = await send(choice, note.trim(), blocked).catch(() => "Network error. Try again.");
+    if (problem) setErr(problem);
+    setBusy(false);
   }
 
   async function notNow() {
@@ -105,6 +121,7 @@ function UpdateFlow() {
     return (<><h1>Update request</h1><div className="err">{loadErr}</div></>);
   }
   if (!info) return <div className="hint">Loading…</div>;
+  if (autoSending) return (<><h1>Marking the task completed…</h1><div className="hint">One moment.</div></>);
 
   const t = info.task;
   const summary = (
@@ -204,10 +221,10 @@ function UpdateFlow() {
   }
 
   const thanks = answered === "completed"
-    ? `Thanks. The task is marked completed and ${info.requesterName} will confirm it.`
+    ? `Update shared. The task is marked completed and ${info.requesterName} will confirm it.`
     : answered === "blocked"
-      ? `Thanks. Your blocker has been added to the task and ${info.requesterName} has been told.`
-      : `Thanks. Your update has been added to the task history and ${info.requesterName} has been told.`;
+      ? `Update shared. Your blocker has been added to the task and ${info.requesterName} has been told.`
+      : `Update shared. Your update has been added to the task history and ${info.requesterName} has been told.`;
 
   return (
     <>

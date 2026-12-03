@@ -159,7 +159,7 @@ export function updateRequestEmail(opts: {
           <a href="${esc(o.completedUrl)}" style="display:inline-block;background:#00A9B2;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 20px;border-radius:8px;margin:0 8px 8px 0">Task completed</a>
           <a href="${esc(o.updateUrl)}" style="display:inline-block;background:#092950;color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 20px;border-radius:8px;margin:0 0 8px 0">Not yet, share update</a>
         </td></tr>
-        <tr><td style="padding:8px 0 0;color:#8a94a4;font-size:12px;line-height:1.5">Each button opens a short page where you confirm your answer. The link works once and expires on ${esc(o.expiresOn)}.</td></tr>
+        <tr><td style="padding:8px 0 0;color:#8a94a4;font-size:12px;line-height:1.5">“Task completed” records your answer as soon as you click it. “Not yet” opens a short page for your update. The link works once and expires on ${esc(o.expiresOn)}.</td></tr>
       </table>
     </td></tr>
     <tr><td style="padding:16px 4px 4px;color:#5a6678;font-size:12px;line-height:1.5">${notice}</td></tr>
