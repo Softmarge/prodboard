@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import BrandLogo from "./BrandLogo";
 import { DangerZone } from "./DeleteOrganisation";
+import DialogManager from "./DialogManager";
 import {
   Activity,
   BSORTS,
@@ -173,7 +174,7 @@ export default function Dashboard({ me }: { me: Me }) {
 
   const toastTimer = useRef<ReturnType<typeof setTimeout>>();
   const flash = useCallback((m: string) => {
-    setToast(m); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(""), 2200);
+    setToast(m); clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(""), Math.min(6000, Math.max(3000, m.length * 70)));
   }, []);
 
   useEffect(() => { try { const t = localStorage.getItem("pdt_theme"); if (t) document.documentElement.setAttribute("data-theme", t); } catch {} }, []);
@@ -425,6 +426,19 @@ export default function Dashboard({ me }: { me: Me }) {
     }
   }, [boardSort, asOf, activity, dispName]);
 
+  // Tabs: Left/Right/Home/End move between views (WAI-ARIA tabs pattern).
+  function onTabKey(e: React.KeyboardEvent<HTMLDivElement>) {
+    const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+    if (!keys.includes(e.key) || !tabDefs.length) return;
+    e.preventDefault();
+    const i = Math.max(0, tabDefs.findIndex(([v]) => v === view));
+    const n = tabDefs.length;
+    const j = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + n) % n;
+    const next = tabDefs[j][0];
+    setView(next); setProductBoardId(null);
+    requestAnimationFrame(() => document.getElementById(`tab-${next}`)?.focus());
+  }
+
   async function logout() { await api("/api/auth/logout", { method: "POST" }); router.push("/login"); router.refresh(); }
 
   function moveStatus(id: string, ns: StatusKey) {
@@ -487,7 +501,9 @@ export default function Dashboard({ me }: { me: Me }) {
     <HLContext.Provider value={hlCtx}>
       <div className="app">
       {staging && <div className="stagingbar">Staging environment, for testing only. Your real work lives at <a href="https://prodboard.app">prodboard.app</a>.</div>}
-      <div className="brand">
+      <a href="#main" className="skiplink">Skip to content</a>
+      <header className="brand">
+        <h1 className="sr-only">ProdBoard dashboard</h1>
         <Link href="/" className="logo" style={{ textDecoration: "none", color: "inherit" }} title="Go to ProdBoard home" aria-label="ProdBoard home">
           <BrandLogo height={30} sub={orgName ? `Organization: ${orgName}` : "Tech delivery visibility"} />
         </Link>
@@ -514,12 +530,12 @@ export default function Dashboard({ me }: { me: Me }) {
         {isAdmin && mode === "pm" && <button className="btn ghost sm" onClick={() => setAlertsManageOpen(true)}>Alerts</button>}
         <button className="iconbtn" title="Toggle light / dark" onClick={toggleTheme} aria-label="Toggle theme">◐</button>
         <button className="btn ghost sm" onClick={logout}>Sign out</button>
-      </div>
+      </header>
 
-      <div className="controls">
-        <div className="tabs" role="tablist">
+      <nav className="controls" aria-label="Views and filters">
+        <div className="tabs" role="tablist" aria-label="Views" onKeyDown={onTabKey}>
           {tabDefs.map(([v, label]) => (
-            <button key={v} className="tab" role="tab" aria-selected={view === v} onClick={() => { setView(v); setProductBoardId(null); }}>
+            <button key={v} id={`tab-${v}`} className="tab" role="tab" aria-selected={view === v} aria-controls="viewpanel" tabIndex={view === v ? 0 : -1} onClick={() => { setView(v); setProductBoardId(null); }}>
               {label}
               {v === "board" && !loading ? <span className="cnt">({visible.filter((t) => !t.pending).length})</span> : null}
               {v === "activity" && scopedActivity.length ? <span className="cnt">({scopedActivity.length})</span> : null}
@@ -554,7 +570,7 @@ export default function Dashboard({ me }: { me: Me }) {
 
         {view !== "activity" && view !== "products" && view !== "myproducts" && view !== "feedbacks" && (
           <div className="filterrow">
-            <input type="search" placeholder="Search tasks…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
+            <input type="search" aria-label="Search tasks" placeholder="Search tasks…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
             <select value={filters.team} onChange={(e) => setFilters({ ...filters, team: e.target.value })} aria-label="Team"><option value="">All teams</option>{teamOptions.map((t) => <option key={t} value={t}>{t}</option>)}</select>
             <select value={filters.product} onChange={(e) => setFilters({ ...filters, product: e.target.value })} aria-label="Product"><option value="">{activeGroup ? "All in group" : "All products"}</option>{[...scopedProducts].sort((a, b) => productOption(a).localeCompare(productOption(b))).map((p) => <option key={p.id} value={p.id}>{productOption(p)}</option>)}</select>
             <select value={filters.owner} onChange={(e) => setFilters({ ...filters, owner: e.target.value })} aria-label="Owner"><option value="">All owners</option>{people.map((o) => <option key={o} value={o}>{o}</option>)}</select>
@@ -569,7 +585,7 @@ export default function Dashboard({ me }: { me: Me }) {
             {(canWrite || canOwnerCreate) && <button className="btn primary sm" onClick={() => setTaskModal({ open: true, editing: null, ownerCreate: !canWrite })}>+ Task</button>}
           </div>
         )}
-      </div>
+      </nav>
 
       <div className="appscroll">
       {asOf && (
@@ -580,7 +596,8 @@ export default function Dashboard({ me }: { me: Me }) {
         </div>
       )}
 
-      <main>
+      <main id="main" tabIndex={-1}>
+        <div id="viewpanel" role="tabpanel" aria-labelledby={`tab-${view}`}>
         {featureAlerts.length > 0 && (
           <div className="fa-stack">
             {featureAlerts.map((a) => (
@@ -606,6 +623,7 @@ export default function Dashboard({ me }: { me: Me }) {
           : view === "feedbacks" ? <FeedbacksView tasks={scopedTasks.filter((t) => t.ownerDoneAt && !t.pending)} activity={activity} dispName={dispName} onOpenTask={setDrawerTaskId} />
           : view === "report" ? <Report tasks={scopedTasks.filter((t) => !t.pending)} activity={scopedActivity} dispName={dispName} range={range} setRange={setRange} eventText={eventText} />
           : <Feed activity={scopedActivity} tasks={scopedTasks} />}
+        </div>
       </main>
       </div>
       </div>
@@ -682,7 +700,8 @@ export default function Dashboard({ me }: { me: Me }) {
 
       {hlPresetsOpen && <HighlightPresetsModal presets={hlPresets} onClose={() => setHlPresetsOpen(false)} onSaved={(p) => { setHlPresets(p); setHlPresetsOpen(false); flash("Highlight presets saved"); }} flash={flash} />}
 
-      {toast && <div className="toast">{toast}</div>}
+      <div className="toast-region" role="status" aria-live="polite">{toast && <div className="toast">{toast}</div>}</div>
+      <DialogManager />
     </HLContext.Provider>
   );
 
@@ -712,7 +731,7 @@ function cardMeta(t: Task, dispName: (id: string | null) => string, overdue: boo
         {t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : null}
       </div>
       <div className="meta">
-        <span style={{ opacity: 0.7 }}>Timeline:</span>
+        <span>Timeline:</span>
         <span className="tnum" style={overdue ? { color: "var(--s-overdue)", fontWeight: 600 } : undefined}>{timelineText(t)}</span>
       </div>
       {t.blocker ? <div className="meta"><span style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</span></div> : null}
@@ -736,8 +755,10 @@ function ViewMenu({ value, onChange }: { value: "cards" | "list"; onChange: (v: 
   useEffect(() => {
     if (!open) return;
     function onDoc(e: MouseEvent) { if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false); }
+    function onKey(e: KeyboardEvent) { if (e.key === "Escape") { setOpen(false); ref.current?.querySelector<HTMLElement>(".viewbtn")?.focus(); } }
     document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
+    document.addEventListener("keydown", onKey);
+    return () => { document.removeEventListener("mousedown", onDoc); document.removeEventListener("keydown", onKey); };
   }, [open]);
   const pick = (v: "cards" | "list") => { onChange(v); setOpen(false); };
   return (
@@ -795,7 +816,7 @@ function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, canWrite, canM
                     onDragStart={(ev) => { drag.current = t.id; try { ev.dataTransfer.setData("text/plain", t.id); ev.dataTransfer.effectAllowed = "move"; } catch {} }}
                     onDragEnd={() => { drag.current = null; }}
                     onClick={() => onOpenTask(t.id)}>
-                    <div className="tt-row"><div className="title">{t.title}</div><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+                    <div className="tt-row"><button type="button" className="title cardopen">{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
                     {e.overdue ? <div style={{ marginTop: 6 }}><Chip status="OVERDUE" /></div> : null}
                     {cardMeta(t, dispName, e.overdue)}
                   </div>
@@ -831,7 +852,7 @@ function GridBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { 
     <div className="board-grid">
       {arr.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const c = hl.color(t.id); return (
         <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
-          <div className="tt-row"><div className="title">{t.title}</div><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+          <div className="tt-row"><button type="button" className="title cardopen">{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
           <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}><Chip status={e.status} />{t.pending ? <span className="awaitpill">Pending</span> : null}</div>
           {cardMeta(t, dispName, e.overdue)}
         </div>
@@ -846,13 +867,13 @@ function ListBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { 
   return (
     <div className="sheetwrap">
       <table className="sheet">
-        <thead><tr><th aria-label="Highlight"></th><th>Pri</th><th>Task</th><th>Product</th><th>Owner</th><th>Team</th><th>Status</th><th>Timeline</th><th>Request</th><th>Last update</th></tr></thead>
+        <thead><tr><th><span className="sr-only">Highlight</span></th><th>Pri</th><th>Task</th><th>Product</th><th>Owner</th><th>Team</th><th>Status</th><th>Timeline</th><th>Request</th><th>Last update</th></tr></thead>
         <tbody>
           {arr.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const lu = lastUpdateFor(t.id, activity); const c = hl.color(t.id); return (
             <tr key={t.id} className={`rowbtn${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
               <td><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></td>
               <td><PrBadge t={t} /></td>
-              <td><div className="title">{t.title}{t.pending ? <span className="awaitpill" style={{ marginLeft: 6 }}>Pending</span> : null}</div>{t.blocker ? <div className="hint" style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</div> : null}</td>
+              <td><div className="title"><button type="button" className="cardopen">{t.title}</button>{t.pending ? <span className="awaitpill" style={{ marginLeft: 6 }}>Pending</span> : null}</div>{t.blocker ? <div className="hint" style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</div> : null}</td>
               <td>{dispName(t.productId)}</td><td>{t.owner || "-"}</td><td>{t.team}</td>
               <td><Chip status={e.status} /></td>
               <td className={`tnum due ${e.overdue ? "late" : ""}`}>{timelineText(t)}</td>
@@ -916,12 +937,12 @@ function Sheet({ tasks, asOf, activity, dispName, onOpenTask }: { tasks: Task[];
   return (
     <div className="sheetwrap">
       <table className="sheet">
-        <thead><tr><th aria-label="Highlight"></th><th>Task</th><th>Product</th><th>Team</th><th>Owner</th><th>Status</th><th>Timeline</th><th>Request</th><th>Last update</th></tr></thead>
+        <thead><tr><th><span className="sr-only">Highlight</span></th><th>Task</th><th>Product</th><th>Team</th><th>Owner</th><th>Status</th><th>Timeline</th><th>Request</th><th>Last update</th></tr></thead>
         <tbody>
           {sorted.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const lu = lastUpdateFor(t.id, activity); const c = hl.color(t.id); return (
             <tr key={t.id} className={`rowbtn${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
               <td><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></td>
-              <td><div className="title">{t.title}</div>{t.blocker ? <div className="hint" style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</div> : null}</td>
+              <td><div className="title"><button type="button" className="cardopen">{t.title}</button></div>{t.blocker ? <div className="hint" style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</div> : null}</td>
               <td>{dispName(t.productId)}</td><td>{t.team}</td><td>{t.owner || "-"}</td>
               <td><Chip status={e.status} /></td>
               <td className={`tnum due ${e.overdue ? "late" : ""}`}>{timelineText(t)}</td>
@@ -1006,7 +1027,7 @@ function ClaimModal({ productById, onClose, flash, onClaimed }: { productById: R
         <div className="dhead"><h2>Claim your tasks</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>
         <div className="dbody">
           <p className="lead" style={{ marginBottom: 12 }}>Tasks assigned to you by name that are not yet linked to your account. Claim the ones that are yours; the name is remembered so future tasks link automatically.</p>
-          <input type="search" placeholder="Search by name or task…" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 8 }} />
+          <input type="search" aria-label="Search by name or task" placeholder="Search by name or task…" value={q} onChange={(e) => setQ(e.target.value)} style={{ marginBottom: 8 }} />
           <label className="chkline" style={{ marginBottom: 10 }}><input type="checkbox" checked={all} onChange={(e) => setAll(e.target.checked)} /> Show all unlinked tasks (find a name that does not match)</label>
           {loading ? <div className="hint">Loading…</div> : !list.length ? <div className="hint">{all ? "No unlinked tasks." : "No likely matches. Tick “Show all” to search every unlinked task."}</div> : (
             <div style={{ display: "flex", flexDirection: "column", gap: 8, maxHeight: 340, overflowY: "auto" }}>
@@ -1042,10 +1063,10 @@ function Report({ tasks, activity, dispName, range, setRange, eventText }: { tas
   return (
     <>
       <div className="rangebar">
-        <label>Report period</label>
-        <input type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />
+        <label htmlFor="fld-report-period-1023">Report period </label>
+        <input id="fld-report-period-1023" type="date" value={range.from} onChange={(e) => setRange({ ...range, from: e.target.value })} />
         <span className="hint">to</span>
-        <input type="date" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />
+        <input type="date" aria-label="Report period end" value={range.to} onChange={(e) => setRange({ ...range, to: e.target.value })} />
         <span className="grow" />
         <button className="btn sm" onClick={() => setRange({ from: addDaysYMD(todayYMD(), -6), to: todayYMD() })}>This week</button>
       </div>
@@ -1131,7 +1152,7 @@ function ProductsView(props: { products: Product[]; tasks: Task[]; layout: "card
       <div className="pbar">
         {canWrite && <button className="btn primary sm" onClick={onCreate}>+ Product</button>}
         {isAdmin && <button className="btn sm" onClick={onImport}>Import</button>}
-        <input type="search" placeholder="Filter products…" value={query} onChange={(e) => setQuery(e.target.value)} style={{ padding: "6px 9px", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", background: "var(--surface)", minWidth: 120 }} />
+        <input type="search" aria-label="Filter products" placeholder="Filter products…" value={query} onChange={(e) => setQuery(e.target.value)} style={{ padding: "6px 9px", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", background: "var(--surface)", minWidth: 120 }} />
         <label className="hint" htmlFor="psort">Sort</label>
         <select id="psort" value={sort} onChange={(e) => setSort(e.target.value)} style={{ padding: "6px 9px", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", background: "var(--surface)" }}>{PSORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}</select>
         <span className="grow" />
@@ -1174,7 +1195,7 @@ function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOp
   return (
     <>
       <div className="scrim" onClick={onClose} />
-      <aside className="drawer open">
+      <div className="drawer open" role="dialog" aria-modal="true">
         <div className="dhead"><h2>{productDisplay(product)}</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>
         <div className="dbody">
           <div className="kv" style={{ marginBottom: 12 }}>
@@ -1196,13 +1217,13 @@ function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOp
                 <button key={t.id} className={`pdtask${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
                   <div className="pdtask-top"><span className="title">{t.title}</span><span className="tt-actions"><Chip status={e.status} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
                   {t.context ? <div className="ctxpreview">{t.context}</div> : null}
-                  <div className="meta"><span className="who">{t.owner || "-"}</span><span>{t.team}</span><span className="tnum"><span style={{ opacity: 0.7 }}>Timeline:</span> {timelineText(t)}</span>{t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : null}</div>
+                  <div className="meta"><span className="who">{t.owner || "-"}</span><span>{t.team}</span><span className="tnum"><span>Timeline:</span> {timelineText(t)}</span>{t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : null}</div>
                 </button>
               ); })}
             </div>
           )}
         </div>
-      </aside>
+      </div>
     </>
   );
 }
@@ -1241,8 +1262,21 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
   const [due, setDue] = useState(isoToYMD(editing?.dueDate));
   const [blocker, setBlocker] = useState(editing?.blocker || "");
   const [err, setErr] = useState("");
+  const [errField, setErrField] = useState("");
   const [busy, setBusy] = useState(false);
   const lockProduct = !editing && !!preProduct;
+  // A validation error names the field at fault: focus it and mark it invalid so
+  // the message is seen and announced, not left below the fold (WCAG 3.3.1).
+  function fail(msg: string, field: string) {
+    setErr(msg); setErrField(field);
+    requestAnimationFrame(() => { const el = document.getElementById(field); if (el) { el.focus(); el.scrollIntoView({ block: "center" }); } });
+  }
+  useEffect(() => {
+    const el = errField ? document.getElementById(errField) : null;
+    if (!el) return;
+    el.setAttribute("aria-invalid", "true"); el.setAttribute("aria-describedby", "tm-err");
+    return () => { el.removeAttribute("aria-invalid"); el.removeAttribute("aria-describedby"); };
+  }, [errField]);
   const [confirmExit, setConfirmExit] = useState(false);
 
   // Owner choices: people with an account first, then names typed on tasks that
@@ -1260,13 +1294,13 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
     const owner = ownerMode ? meName : ownerSel.trim();
     const reviewer = reviewerSel === "__new__" ? reviewerNew.trim() : reviewerSel;
     const sr = srMode === "existing" ? srExisting : srMode === "new" ? srNew.trim() : "";
-    if (!title.trim()) return setErr("Give the task a title.");
-    if (!productId) return setErr("Pick a product.");
-    if (!owner) return setErr("Pick or add an owner.");
-    if (!team) return setErr("Pick a team / function.");
-    if (status !== "NOT_STARTED" && (!start || !due)) return setErr("A start date and due date are required unless the task is Not started.");
-    if (status === "BLOCKED" && !blocker.trim()) return setErr("A blocked task needs a reason. Fill in the blocker.");
-    setErr(""); setBusy(true);
+    if (!title.trim()) return fail("Give the task a title.", "fld-task-outcome");
+    if (!productId) return fail("Pick a product.", "fld-product");
+    if (!owner) return fail("Pick or add an owner.", "fld-owner-1288");
+    if (!team) return fail("Pick a team / function.", "fld-team-function-1307");
+    if (status !== "NOT_STARTED" && (!start || !due)) return fail("A start date and due date are required unless the task is Not started.", !start ? "fld-start-date" : "fld-due-date");
+    if (status === "BLOCKED" && !blocker.trim()) return fail("A blocked task needs a reason. Fill in the blocker.", "fld-blocker");
+    setErr(""); setErrField(""); setBusy(true);
     const body = { title, context, productId, owner, reviewer, team, priority, status, startDate: start, dueDate: due, serviceRequest: sr, blocker };
     try {
       if (editing) { await api(`/api/tasks/${editing.id}`, { method: "PATCH", body: JSON.stringify(body) }); onSaved("Task updated"); }
@@ -1288,8 +1322,8 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
         <div className="dhead"><h2>{editing ? "Edit task" : "New task"}</h2><button className="iconbtn" onClick={requestClose} aria-label="Close">✕</button></div>
         <div className="dbody">
           <div className="field">
-            <label>Service request</label>
-            <div className="segmented">
+            <span className="flabel" id="fld-sr-label">Service request</span>
+            <div className="segmented" role="group" aria-labelledby="fld-sr-label">
               <button type="button" aria-pressed={srMode === "none"} onClick={() => setSrMode("none")}>No request</button>
               <button type="button" aria-pressed={srMode === "existing"} onClick={() => setSrMode("existing")}>Existing request</button>
               <button type="button" aria-pressed={srMode === "new"} onClick={() => setSrMode("new")}>New request</button>
@@ -1298,20 +1332,20 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
             {srMode === "new" && <div style={{ marginTop: 8 }}><input value={srNew} onChange={(e) => setSrNew(e.target.value)} placeholder="e.g. SR-120 New service request" /></div>}
             <div className="hint" style={{ marginTop: 4 }}>A request can have several tasks. Group them under the same request.</div>
           </div>
-          <div className="field req"><label>Task (outcome)</label><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Ship USSD airtime purchase flow" /></div>
-          <div className="field"><label>Context (optional)</label><textarea value={context} onChange={(e) => setContext(e.target.value)} rows={3} placeholder="A short intro so stakeholders understand what this task is about and why it matters" /></div>
-          <div className="field req"><label>Product</label><select value={productId} disabled={lockProduct} onChange={(e) => setProductId(e.target.value)}>{liveProducts.length ? [...liveProducts].sort((a, b) => productOption(a).localeCompare(productOption(b))).map((p) => <option key={p.id} value={p.id}>{productOption(p)}</option>) : <option value="">No products yet</option>}</select>
+          <div className="field req"><label htmlFor="fld-task-outcome">Task (outcome)</label><input id="fld-task-outcome" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Ship USSD airtime purchase flow" /></div>
+          <div className="field"><label htmlFor="fld-context-optional">Context (optional)</label><textarea id="fld-context-optional" value={context} onChange={(e) => setContext(e.target.value)} rows={3} placeholder="A short intro so stakeholders understand what this task is about and why it matters" /></div>
+          <div className="field req"><label htmlFor="fld-product">Product</label><select id="fld-product" value={productId} disabled={lockProduct} onChange={(e) => setProductId(e.target.value)}>{liveProducts.length ? [...liveProducts].sort((a, b) => productOption(a).localeCompare(productOption(b))).map((p) => <option key={p.id} value={p.id}>{productOption(p)}</option>) : <option value="">No products yet</option>}</select>
             {ownerMode ? (involvedIds && productId && involvedIds.has(productId)
               ? <div className="ownerbadge on" style={{ marginTop: 6 }}>You work on this product, so this task goes live right away.</div>
               : <div className="ownerbadge off" style={{ marginTop: 6 }}>New product for you. A manager will approve this task before others can see it.</div>) : null}
           </div>
           <div className="two">
             {ownerMode ? (
-              <div className="field"><label>Owner</label><div className="hint" style={{ paddingTop: 7 }}>You ({meName})</div></div>
+              <div className="field"><span className="flabel">Owner</span><div className="hint" style={{ paddingTop: 7 }}>You ({meName})</div></div>
             ) : (
-            <div className="field req"><label>Owner</label>
+            <div className="field req"><label htmlFor="fld-owner-1288">Owner</label>
               <div style={{ display: "flex", gap: 6 }}>
-                <select style={{ flex: 1, minWidth: 0 }} value={ownerSel} onChange={(e) => { const v = e.target.value; if (v === "__browse__") setOwnerPicker("members"); else if (v === "__new__") setOwnerPicker("new"); else setOwnerSel(v); }}>
+                <select id="fld-owner-1288" style={{ flex: 1, minWidth: 0 }} value={ownerSel} onChange={(e) => { const v = e.target.value; if (v === "__browse__") setOwnerPicker("members"); else if (v === "__new__") setOwnerPicker("new"); else setOwnerSel(v); }}>
                   <option value="">Select owner</option>
                   {ownerSel && !ownerListed ? <option value={ownerSel}>{ownerSel}</option> : null}
                   {memberNames.length ? <optgroup label="On ProdBoard">{memberNames.map((o) => <option key={`m-${o}`} value={o}>{o}</option>)}</optgroup> : null}
@@ -1328,18 +1362,18 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
               ) : null}
             </div>
             )}
-            <div className="field req"><label>Team / function</label>
-              <select value={team} onChange={(e) => { setTeam(e.target.value); setTeamTouched(true); }}>{teams.map((t) => <option key={t} value={t}>{t}</option>)}</select>
+            <div className="field req"><label htmlFor="fld-team-function-1307">Team / function</label>
+              <select id="fld-team-function-1307" value={team} onChange={(e) => { setTeam(e.target.value); setTeamTouched(true); }}>{teams.map((t) => <option key={t} value={t}>{t}</option>)}</select>
               <div style={{ marginTop: 6 }}><button type="button" className="btn ghost sm" onClick={() => setShowTeamAdd((s) => !s)}>+ Team</button></div>
               {showTeamAdd && <div style={{ marginTop: 6, display: "flex", gap: 6 }}><input value={teamNew} onChange={(e) => setTeamNew(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); commitTeam(); } }} placeholder="New team name" /><button type="button" className="btn sm" onClick={commitTeam}>Add</button></div>}
             </div>
           </div>
           <div className="two">
-            <div className="field"><label>Priority</label><select value={priority} onChange={(e) => setPriority(Number(e.target.value))}><option value={1}>Level 1 (most important)</option><option value={2}>Level 2</option><option value={3}>Level 3 (least important)</option></select></div>
-            <div className="field"><label>Status</label><select value={status} onChange={(e) => setStatus(e.target.value as StatusKey)}>{EDIT_STATUSES.map((s) => <option key={s} value={s}>{statusMeta(s).label}</option>)}</select></div>
+            <div className="field"><label htmlFor="fld-priority">Priority</label><select id="fld-priority" value={priority} onChange={(e) => setPriority(Number(e.target.value))}><option value={1}>Level 1 (most important)</option><option value={2}>Level 2</option><option value={3}>Level 3 (least important)</option></select></div>
+            <div className="field"><label htmlFor="fld-status">Status</label><select id="fld-status" value={status} onChange={(e) => setStatus(e.target.value as StatusKey)}>{EDIT_STATUSES.map((s) => <option key={s} value={s}>{statusMeta(s).label}</option>)}</select></div>
           </div>
-          <div className="field"><label>Second reviewer <span className="hint">(optional)</span></label>
-            <select value={reviewerSel} onChange={(e) => setReviewerSel(e.target.value)}>
+          <div className="field"><label htmlFor="fld-second-reviewer-optional-1317">Second reviewer <span className="hint">(optional)</span></label>
+            <select id="fld-second-reviewer-optional-1317" value={reviewerSel} onChange={(e) => setReviewerSel(e.target.value)}>
               <option value="">No reviewer</option>
               {reviewerSel && reviewerSel !== "__new__" && !people.some((o) => o === reviewerSel) ? <option value={reviewerSel}>{reviewerSel}</option> : null}
               {people.map((o) => { const reg = registered.has(o.trim().toLowerCase()); return <option key={o} value={o}>{reg ? `• ${o}` : o}</option>; })}
@@ -1354,14 +1388,13 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
             <div className="hint" style={{ marginTop: 4 }}>A reviewer sees this task in My Reviews, can post review notes, and is notified when it is ready for review. Links to their account automatically once they are on ProdBoard.</div>
           </div>
           <div className="two">
-            <div className={status !== "NOT_STARTED" ? "field req" : "field"}><label>Start date{status === "NOT_STARTED" ? <span className="hint"> (optional)</span> : null}</label><input type="date" value={start} onChange={(e) => setStart(e.target.value)} /></div>
-            <div className={status !== "NOT_STARTED" ? "field req" : "field"}><label>Due date{status === "NOT_STARTED" ? <span className="hint"> (optional)</span> : null}</label><input type="date" value={due} onChange={(e) => setDue(e.target.value)} /></div>
+            <div className={status !== "NOT_STARTED" ? "field req" : "field"}><label htmlFor="fld-start-date">Start date{status === "NOT_STARTED" ? <span className="hint"> (optional)</span> : null}</label><input id="fld-start-date" type="date" value={start} onChange={(e) => setStart(e.target.value)} /></div>
+            <div className={status !== "NOT_STARTED" ? "field req" : "field"}><label htmlFor="fld-due-date">Due date{status === "NOT_STARTED" ? <span className="hint"> (optional)</span> : null}</label><input id="fld-due-date" type="date" value={due} onChange={(e) => setDue(e.target.value)} /></div>
           </div>
           {status === "NOT_STARTED" ? <div className="hint" style={{ marginTop: -4 }}>Not started tasks can skip dates. You will be asked to set them when the task moves to In progress.</div> : null}
-          <div className={status === "BLOCKED" ? "field req" : "field"}><label>Blocker{status === "BLOCKED" ? " (required)" : " (optional)"}</label><input value={blocker} onChange={(e) => setBlocker(e.target.value)} placeholder={status === "BLOCKED" ? "why it is blocked and what it is waiting on" : "why it is stuck, if it is"} /></div>
-          {err && <div className="err">{err}</div>}
+          <div className={status === "BLOCKED" ? "field req" : "field"}><label htmlFor="fld-blocker">Blocker{status === "BLOCKED" ? " (required)" : " (optional)"}</label><input id="fld-blocker" value={blocker} onChange={(e) => setBlocker(e.target.value)} placeholder={status === "BLOCKED" ? "why it is blocked and what it is waiting on" : "why it is stuck, if it is"} /></div>
         </div>
-        <div className="dfoot"><button className="btn" onClick={requestClose}>Cancel</button><button className="btn primary" onClick={save} disabled={busy}>{busy ? "Saving…" : editing ? "Save changes" : "Create task"}</button></div>
+        <div className="dfoot">{err && <div className="err dfoot-err" id="tm-err" role="alert">{err}</div>}<button className="btn" onClick={requestClose}>Cancel</button><button className="btn primary" onClick={save} disabled={busy}>{busy ? "Saving…" : editing ? "Save changes" : "Create task"}</button></div>
       </div>
       {ownerPicker && <OwnerPicker initialTab={ownerPicker} current={ownerSel} onClose={() => setOwnerPicker(null)}
         onPick={(name) => { setOwnerSel(name); setOwnerPicker(null); if (!teamTouched && !editing) { const t = ownerTeam(name); if (t) setTeam(t); } }}
@@ -1445,8 +1478,8 @@ function OwnerPicker({ initialTab, current, onClose, onPick, onLinked }: {
         </div>
         <div className="dbody pickbody">
           {note && <div className="ownerbadge on" style={{ marginTop: 0, marginBottom: 8 }}>{note}</div>}
-          {err && <div className="err" style={{ marginBottom: 8 }}>{err}</div>}
-          {loadErr ? <div className="err">{loadErr}</div> : !dir ? <div className="hint">Loading people…</div> : tab === "members" ? (
+          {err && <div className="err" role="alert" style={{ marginBottom: 8 }}>{err}</div>}
+          {loadErr ? <div className="err" role="alert">{loadErr}</div> : !dir ? <div className="hint">Loading people…</div> : tab === "members" ? (
             <>
               <div className="hint" style={{ marginBottom: 6 }}>People with a ProdBoard account in your organization. The task shows up in their My Tasks.</div>
               {members.length === 0 ? (
@@ -1493,8 +1526,8 @@ function OwnerPicker({ initialTab, current, onClose, onPick, onLinked }: {
             </>
           ) : (
             <div className="field" style={{ marginBottom: 0 }}>
-              <label>New owner name</label>
-              <input autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && chosen) { e.preventDefault(); save(); } }} placeholder="e.g. Ada Obi, or a team like Marketing" />
+              <label htmlFor="fld-new-owner-name-1472">New owner name</label>
+              <input id="fld-new-owner-name-1472" autoFocus value={newName} onChange={(e) => setNewName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && chosen) { e.preventDefault(); save(); } }} placeholder="e.g. Ada Obi, or a team like Marketing" />
               {memberMatch ? <div className="ownerbadge on">{memberMatch.name} is already on ProdBoard ({memberMatch.email}). Saving uses their account.</div>
                 : namedMatch ? <div className="ownerbadge off">“{namedMatch.label}” is already on {namedMatch.count} task{namedMatch.count === 1 ? "" : "s"}. Saving reuses that name.</div>
                 : <div className="hint" style={{ marginTop: 4 }}>Check On ProdBoard first so you do not create a duplicate. A new name stays unlinked until they join or an admin links it.</div>}
@@ -1590,7 +1623,7 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
   return (
     <>
       <div className="scrim" onClick={requestClose} />
-      <aside className="drawer open">
+      <div className="drawer open" role="dialog" aria-modal="true">
         <div className="dhead"><h2>{task.title}</h2><button className="iconbtn" onClick={requestClose} aria-label="Close">✕</button></div>
         <div className="dbody">
           <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}><Chip status={e.status} />{task.pending ? <span className="awaitpill">Pending approval</span> : null}{awaiting ? <span className="awaitpill">Awaiting confirmation{task.ownerDoneBy ? ` · ${task.ownerDoneBy}` : ""}</span> : null}{asOf ? <span className="hint">as of {fmtDate(asOf + "T12:00:00")}</span> : null}</div>
@@ -1605,8 +1638,8 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
                 </div>
               ) : (
                 <div className="field" style={{ margin: 0 }}>
-                  <label>Comment for the creator (required)</label>
-                  <textarea value={rejectText} onChange={(e2) => setRejectText(e2.target.value)} placeholder="what needs to change (e.g. wrong product)" rows={2} />
+                  <label htmlFor="fld-comment-for-the-creator--1584">Comment for the creator (required)</label>
+                  <textarea id="fld-comment-for-the-creator--1584" value={rejectText} onChange={(e2) => setRejectText(e2.target.value)} placeholder="what needs to change (e.g. wrong product)" rows={2} />
                   <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 6 }}>
                     <button className="btn ghost sm" onClick={() => { setRejectOpen(false); setRejectText(""); }}>Cancel</button>
                     <button className="btn primary sm" onClick={rejectTask} disabled={busy}>Send back</button>
@@ -1655,8 +1688,8 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
                 </div>
               ) : (
                 <div className="field" style={{ margin: 0 }}>
-                  <label>Comment for the owner (required)</label>
-                  <textarea value={sendBackText} onChange={(e2) => setSendBackText(e2.target.value)} placeholder="what still needs doing" rows={2} />
+                  <label htmlFor="fld-comment-for-the-owner-re-1634">Comment for the owner (required)</label>
+                  <textarea id="fld-comment-for-the-owner-re-1634" value={sendBackText} onChange={(e2) => setSendBackText(e2.target.value)} placeholder="what still needs doing" rows={2} />
                   <div style={{ display: "flex", gap: 8, justifyContent: "flex-end", marginTop: 6 }}>
                     <button className="btn ghost sm" onClick={() => { setSendBackOpen(false); setSendBackText(""); }}>Cancel</button>
                     <button className="btn primary sm" onClick={doSendBack} disabled={busy}>Send back</button>
@@ -1667,9 +1700,9 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
           )}
           {canWrite && !task.ownerUserId && members.length > 0 && (
             <div className="field">
-              <label>Link owner to an account</label>
+              <label htmlFor="fld-link-owner-to-an-account-1646">Link owner to an account</label>
               <div style={{ display: "flex", gap: 8 }}>
-                <select value={assignTo} onChange={(e2) => setAssignTo(e2.target.value)} style={{ flex: 1 }}>
+                <select id="fld-link-owner-to-an-account-1646" value={assignTo} onChange={(e2) => setAssignTo(e2.target.value)} style={{ flex: 1 }}>
                   <option value="">Choose a member…</option>
                   {members.map((m) => <option key={m.id} value={m.id}>{m.name}</option>)}
                 </select>
@@ -1680,35 +1713,35 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
           )}
           {canWrite && (
             <div className="addupd">
-              <div className="field"><label>Change status</label><select value={status} onChange={(e2) => setStatus(e2.target.value as StatusKey)}>{EDIT_STATUSES.map((s) => <option key={s} value={s}>{statusMeta(s).label}</option>)}</select>
+              <div className="field"><label htmlFor="fld-change-status">Change status</label><select id="fld-change-status" value={status} onChange={(e2) => setStatus(e2.target.value as StatusKey)}>{EDIT_STATUSES.map((s) => <option key={s} value={s}>{statusMeta(s).label}</option>)}</select>
                 {status !== "NOT_STARTED" && (!task.startDate || !task.dueDate) ? <div className="hint" style={{ color: "var(--s-overdue)", marginTop: 4 }}>This task has no start or due date. Use “Edit details” to set them before moving it out of Not started.</div> : null}</div>
-              <div className="field"><label>Progress note</label><textarea value={note} onChange={(e2) => setNote(e2.target.value)} placeholder="what moved; add evidence the task is alive" /></div>
-              <div className={status === "BLOCKED" ? "field req" : "field"}><label>Blocker{status === "BLOCKED" ? " (required)" : " (optional)"}</label><input value={blocker} onChange={(e2) => setBlocker(e2.target.value)} placeholder={status === "BLOCKED" ? "why it is blocked and what it is waiting on" : "leave blank if not blocked"} />
+              <div className="field"><label htmlFor="fld-progress-note">Progress note</label><textarea id="fld-progress-note" value={note} onChange={(e2) => setNote(e2.target.value)} placeholder="what moved; add evidence the task is alive" /></div>
+              <div className={status === "BLOCKED" ? "field req" : "field"}><label htmlFor="fld-blocker-2">Blocker{status === "BLOCKED" ? " (required)" : " (optional)"}</label><input id="fld-blocker-2" value={blocker} onChange={(e2) => setBlocker(e2.target.value)} placeholder={status === "BLOCKED" ? "why it is blocked and what it is waiting on" : "leave blank if not blocked"} />
                 {status === "BLOCKED" && !blocker.trim() ? <div className="hint" style={{ color: "var(--s-overdue)", marginTop: 4 }}>A blocked task needs a reason. Add the blocker to post this.</div> : null}</div>
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}><button className="btn sm" onClick={() => onEdit(task)}>Edit details</button><button className="btn primary sm" onClick={post} disabled={busy}>{busy ? "Posting…" : "Post update"}</button></div>
-              {err && <div className="err">{err}</div>}
+              {err && <div className="err" role="alert">{err}</div>}
             </div>
           )}
           {ownerActing && iAmOwner && (
             <div className="addupd">
               {awaiting ? <div className="hint" style={{ marginBottom: 8 }}>You marked this done. Awaiting Manager confirmation.</div> : null}
-              <div className="field"><label>Progress note</label><textarea value={ownerNote} onChange={(e2) => setOwnerNote(e2.target.value)} placeholder="what you did; evidence it is moving" rows={3} /></div>
+              <div className="field"><label htmlFor="fld-progress-note-2">Progress note</label><textarea id="fld-progress-note-2" value={ownerNote} onChange={(e2) => setOwnerNote(e2.target.value)} placeholder="what you did; evidence it is moving" rows={3} /></div>
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                 {iCreated ? <button className="btn sm" onClick={() => onEdit(task)} disabled={busy}>Edit details</button> : null}
                 <button className="btn sm" onClick={ownerPostNote} disabled={busy}>Post note</button>
                 {!awaiting && task.status !== "COMPLETE" ? <button className="btn primary sm" onClick={() => setConfirmMarkDone(true)} disabled={busy}>Mark done</button> : null}
               </div>
-              {err && <div className="err">{err}</div>}
+              {err && <div className="err" role="alert">{err}</div>}
             </div>
           )}
           {reviewerActing && iAmReviewer && (
             <div className="addupd">
               <div className="hint" style={{ marginBottom: 8 }}>You are the reviewer on this task. Add a review note; the manager and owner can see it in the history.</div>
-              <div className="field"><label>Review note</label><textarea value={reviewerNote} onChange={(e2) => setReviewerNote(e2.target.value)} placeholder="your review feedback" rows={3} /></div>
+              <div className="field"><label htmlFor="fld-review-note">Review note</label><textarea id="fld-review-note" value={reviewerNote} onChange={(e2) => setReviewerNote(e2.target.value)} placeholder="your review feedback" rows={3} /></div>
               <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
                 <button className="btn primary sm" onClick={reviewerPostNote} disabled={busy}>Post review note</button>
               </div>
-              {err && <div className="err">{err}</div>}
+              {err && <div className="err" role="alert">{err}</div>}
             </div>
           )}
           <div className="hist" style={{ marginTop: 16 }}>
@@ -1722,7 +1755,7 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
             ))}
           </div>
         </div>
-      </aside>
+      </div>
       {confirmExit && <ConfirmExit what={`your update on “${task.title}”`} saving={busy} onSave={saveAndExit} onDiscard={onClose} onCancel={() => setConfirmExit(false)} />}
       {confirmPost && <ConfirmAction title="Post this update?" message={<>Change the status of <b>{task.title}</b> from <b>{statusMeta(task.status).label}</b> to <b>{statusMeta(status).label}</b>?</>} confirmLabel="Post update" busy={busy} onConfirm={reallyPost} onCancel={() => { if (!busy) setConfirmPost(false); }} />}
       {confirmMarkDone && <ConfirmAction title="Mark as done?" message={<>Mark <b>{task.title}</b> as done and send it to the manager for confirmation?</>} confirmLabel="Mark done" busy={busy} onConfirm={() => { setConfirmMarkDone(false); ownerMarkDone(); }} onCancel={() => { if (!busy) setConfirmMarkDone(false); }} />}
@@ -1797,14 +1830,14 @@ function RequestUpdateBox({ task, onSent }: { task: Task; onSent: (msg: string) 
             <div className="hint" style={{ marginBottom: 6 }}>Sends to {s.ownerName} ({s.ownerEmail}).</div>
           ) : (
             <div className="field" style={{ margin: "0 0 8px" }}>
-              <label>Enter task owner's email</label>
-              <input type="email" value={email} onChange={(e2) => setEmail(e2.target.value)} placeholder="name@company.com" />
+              <label htmlFor="fld-enter-task-owner-s-email-1776">Enter task owner's email</label>
+              <input id="fld-enter-task-owner-s-email-1776" type="email" value={email} onChange={(e2) => setEmail(e2.target.value)} placeholder="name@company.com" />
               <div className="hint" style={{ marginTop: 4 }}>“{task.owner}” has no ProdBoard account. The email is saved for next time and recorded in the task history. After replying they'll be offered an account.</div>
             </div>
           )}
           <div className="field" style={{ margin: "0 0 8px" }}>
-            <label>Message (optional)</label>
-            <textarea value={message} onChange={(e2) => setMessage(e2.target.value)} rows={2} maxLength={1000} placeholder="anything specific you need to know" />
+            <label htmlFor="fld-message-optional-1782">Message (optional)</label>
+            <textarea id="fld-message-optional-1782" value={message} onChange={(e2) => setMessage(e2.target.value)} rows={2} maxLength={1000} placeholder="anything specific you need to know" />
           </div>
           <div style={{ display: "flex", gap: 8, justifyContent: "flex-end" }}>
             <button className="btn ghost sm" onClick={() => { setOpen(false); setErr(""); }} disabled={busy}>Cancel</button>
@@ -1812,7 +1845,7 @@ function RequestUpdateBox({ task, onSent }: { task: Task; onSent: (msg: string) 
           </div>
         </div>
       )}
-      {err && <div className="err">{err}</div>}
+      {err && <div className="err" role="alert">{err}</div>}
       {confirming && <ConfirmAction title="Send update request?" message={<>Email <b>{to}</b> asking for an update on <b>{task.title}</b>?</>} confirmLabel={busy ? "Sending…" : "Send"} busy={busy} onConfirm={send} onCancel={() => { if (!busy) setConfirming(false); }} />}
     </div>
   );
@@ -1826,7 +1859,7 @@ function ConfirmAction({ title, message, confirmLabel, busy, onConfirm, onCancel
         <h3>{title}</h3>
         <p>{message}</p>
         <div className="confirm-actions">
-          <button className="btn ghost sm" onClick={onCancel} disabled={busy}>Cancel</button>
+          <button className="btn ghost sm" onClick={onCancel} disabled={busy} data-dialog-close>Cancel</button>
           <button className="btn primary sm" onClick={onConfirm} disabled={busy}>{busy ? "Working…" : confirmLabel}</button>
         </div>
       </div>
@@ -1843,7 +1876,7 @@ function ConfirmExit({ what, saving, onSave, onDiscard, onCancel }: { what: stri
         <p>You have unsaved changes to {what}. Do you want to save before leaving?</p>
         <div className="confirm-actions">
           <button className="btn ghost sm" onClick={onDiscard}>Discard</button>
-          <button className="btn sm" onClick={onCancel}>Keep editing</button>
+          <button className="btn sm" onClick={onCancel} data-dialog-close>Keep editing</button>
           <button className="btn primary sm" onClick={onSave} disabled={saving}>{saving ? "Saving…" : "Save update"}</button>
         </div>
       </div>
@@ -1860,13 +1893,13 @@ function ProductCreateModal({ people, onClose, onCreate }: { people: string[]; o
       <div className="modal" role="dialog" aria-modal="true">
         <div className="dhead"><h2>New product</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>
         <div className="dbody">
-          <div className="field"><label>Product name (name only)</label><input value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. CashToken, Winbundle, Fela" /></div>
-          <div className="field"><label>Type (pick one, set at creation)</label>
-            <div className="typegrid">{PTYPES.map((ty) => <label className="tychk" key={ty}><input type="radio" name="ptype" checked={type === ty} onChange={() => setType(ty)} /> {ty}</label>)}</div>
+          <div className="field"><label htmlFor="fld-product-name-name-only">Product name (name only)</label><input id="fld-product-name-name-only" value={name} onChange={(e) => setName(e.target.value)} placeholder="e.g. CashToken, Winbundle, Fela" /></div>
+          <div className="field"><span className="flabel" id="fld-ptype-label">Type (pick one, set at creation)</span>
+            <div className="typegrid" role="radiogroup" aria-labelledby="fld-ptype-label">{PTYPES.map((ty) => <label className="tychk" key={ty}><input type="radio" name="ptype" checked={type === ty} onChange={() => setType(ty)} /> {ty}</label>)}</div>
             <div className="hint" style={{ marginTop: 4 }}>Type is fixed after creation. Shows as name + type, e.g. “Winbundle Mobile App”.</div>
           </div>
-          <div className="field"><label>Manager</label><input list="people-dl" value={pm} onChange={(e) => setPm(e.target.value)} placeholder="Manager name" /><datalist id="people-dl">{people.map((p) => <option key={p} value={p} />)}</datalist></div>
-          {err && <div className="err">{err}</div>}
+          <div className="field"><label htmlFor="fld-manager">Manager</label><input id="fld-manager" list="people-dl" value={pm} onChange={(e) => setPm(e.target.value)} placeholder="Manager name" /><datalist id="people-dl">{people.map((p) => <option key={p} value={p} />)}</datalist></div>
+          {err && <div className="err" role="alert">{err}</div>}
         </div>
         <div className="dfoot"><button className="btn" onClick={onClose}>Cancel</button><button className="btn primary" onClick={() => { if (!name.trim()) { setErr("Name the product."); return; } onCreate({ name, pm, type }); }}>Create product</button></div>
       </div>
@@ -1882,10 +1915,10 @@ function ProductSettingsModal({ product, people, isAdmin, onClose, onSave, onDec
       <div className="modal" role="dialog" aria-modal="true">
         <div className="dhead"><h2>Product settings</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>
         <div className="dbody">
-          <div className="field"><label>Product name</label><input value={name} onChange={(e) => setName(e.target.value)} /></div>
-          <div className="field"><label>Type (fixed)</label><div style={{ paddingTop: 2 }}><span className="ptag" style={{ margin: 0 }}>{product.type || "-"}</span> <span className="hint">type can’t be changed after creation</span></div></div>
-          <div className="field"><label>Manager</label><input list="people-dl2" value={pm} onChange={(e) => setPm(e.target.value)} placeholder="Manager name" /><datalist id="people-dl2">{people.map((p) => <option key={p} value={p} />)}</datalist></div>
-          {err && <div className="err">{err}</div>}
+          <div className="field"><label htmlFor="fld-product-name">Product name</label><input id="fld-product-name" value={name} onChange={(e) => setName(e.target.value)} /></div>
+          <div className="field"><span className="flabel">Type (fixed)</span><div style={{ paddingTop: 2 }}><span className="ptag" style={{ margin: 0 }}>{product.type || "-"}</span> <span className="hint">type can’t be changed after creation</span></div></div>
+          <div className="field"><label htmlFor="fld-manager-2">Manager</label><input id="fld-manager-2" list="people-dl2" value={pm} onChange={(e) => setPm(e.target.value)} placeholder="Manager name" /><datalist id="people-dl2">{people.map((p) => <option key={p} value={p} />)}</datalist></div>
+          {err && <div className="err" role="alert">{err}</div>}
         </div>
         <div className="dfoot">
           <button className="btn ghost" onClick={onDecom}>{product.decommissioned ? "Recommission" : "Decommission"}</button>
@@ -1942,9 +1975,9 @@ function ProfileModal({ currentName, onClose, onSaved, flash }: { currentName: s
             <>
               <div className="field"><label htmlFor="pf-name">Display name</label><input id="pf-name" value={name} onChange={(e) => setName(e.target.value)} /></div>
               <div className="hint">Changing your name needs email verification and must be unique in your organization. It is how products are matched to you, so set it to the exact Manager name on your products (for example “Majesty”).</div>
-              {err && <div className="err">{err}</div>}
+              {err && <div className="err" role="alert">{err}</div>}
               <div className="field" style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid var(--border)" }}>
-                <label>Sessions</label>
+                <span className="flabel">Sessions</span>
                 <div className="hint" style={{ marginBottom: 8 }}>Signed in on a shared or lost device? This signs you out everywhere, including here.</div>
                 <button className="btn sm" onClick={signOutEverywhere} disabled={busy}>Sign out of all devices</button>
               </div>
@@ -1954,7 +1987,7 @@ function ProfileModal({ currentName, onClose, onSaved, flash }: { currentName: s
               <p className="lead">{relayed ? "A 4-digit code was sent to your workspace administrator. Ask them for it." : "Enter the 4-digit code we emailed you."}</p>
               <div className="field"><label htmlFor="pf-code">Verification code</label>
                 <input id="pf-code" inputMode="numeric" maxLength={4} value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 4))} style={{ fontSize: 22, letterSpacing: 8, textAlign: "center" }} placeholder="0000" autoFocus /></div>
-              {err && <div className="err">{err}</div>}
+              {err && <div className="err" role="alert">{err}</div>}
             </>
           )}
         </div>
@@ -2195,15 +2228,15 @@ function NotificationsModal({ onClose, flash }: { onClose: () => void; flash: (m
                 </span>
               </label>
               {!configured && <div className="banner-ok" style={{ marginTop: 10 }}>Email sending is not set up on the server yet, so these will take effect once it is. Your choices are still saved.</div>}
-              <div style={{ marginTop: 14, opacity: digest ? 1 : 0.5, pointerEvents: digest ? "auto" : "none" }}>
-                <div className="hint" style={{ marginBottom: 6 }}>Email me about:</div>
+              <fieldset className="plainset" disabled={!digest} style={{ marginTop: 14, opacity: digest ? 1 : 0.5 }}>
+                <legend className="hint" style={{ marginBottom: 6 }}>Email me about:</legend>
                 {events.map((ev) => (
                   <label key={ev.key} className="rolechk">
                     <input type="checkbox" checked={!muted.has(ev.key)} onChange={() => toggleEvent(ev.key)} />
                     <span>{ev.label}</span>
                   </label>
                 ))}
-              </div>
+              </fieldset>
             </>
           )}
         </div>
@@ -2315,11 +2348,11 @@ function GroupsModal({ groups, products, tasks, onClose, onChanged, onActivate, 
             <>
               <div className="field">
                 <label htmlFor="gname">Group name</label>
-                {nameErr && <div className="err" style={{ marginBottom: 6 }}>{nameErr}</div>}
+                {nameErr && <div className="err" role="alert" style={{ marginBottom: 6 }}>{nameErr}</div>}
                 <input id="gname" className={glow ? "glowred" : ""} onAnimationEnd={() => setGlow(false)} value={name} onChange={(e) => { setName(e.target.value); if (nameErr) setNameErr(""); }} placeholder="e.g. Tuesday Standup" autoFocus />
               </div>
               <div className="field">
-                {pickErr && <div className="err" style={{ marginBottom: 6 }}>{pickErr}</div>}
+                {pickErr && <div className="err" role="alert" style={{ marginBottom: 6 }}>{pickErr}</div>}
                 <div style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
                   <div className="segmented sm">
                     <button type="button" aria-pressed={tab === "owners"} onClick={() => { setTab("owners"); setQuery(""); }}>Owners{pickedOwners.size ? ` (${pickedOwners.size})` : ""}</button>
@@ -2408,7 +2441,7 @@ function HighlightMenu({ taskId, x, y, presets, current, onPick, onEditPresets, 
   return (
     <>
       <div className="hlscrim" onClick={onClose} />
-      <div className="hlmenu" style={{ left, top }} role="menu">
+      <div className="hlmenu" style={{ left, top }} role="dialog" aria-label="Highlight">
         <div className="hlmenu-title">Highlight</div>
         {presets.map((p, i) => (
           <button key={i} type="button" className={`hlopt${current && current.toLowerCase() === p.color.toLowerCase() ? " on" : ""}`} onClick={() => onPick(p.color)}>
@@ -2444,8 +2477,8 @@ function HighlightPresetsModal({ presets, onClose, onSaved, flash }: { presets: 
           <p className="lead" style={{ marginBottom: 12 }}>Two quick-pick colors for highlighting tasks. Highlights are private to you and stay with you across the board, list and sheet.</p>
           {p.map((x, i) => (
             <div key={i} className="two" style={{ alignItems: "flex-end" }}>
-              <div className="field"><label>Preset {i + 1} name</label><input value={x.name} onChange={(e) => set(i, "name", e.target.value)} maxLength={40} placeholder={i === 0 ? "e.g. Focus" : "e.g. Risk"} /></div>
-              <div className="field"><label>Color</label><input type="color" value={/^#[0-9a-fA-F]{6}$/.test(x.color) ? x.color : "#FDE047"} onChange={(e) => set(i, "color", e.target.value)} style={{ width: "100%", height: 40, padding: 2 }} /></div>
+              <div className="field"><label htmlFor="fld-preset-name">Preset {i + 1} name</label><input id="fld-preset-name" value={x.name} onChange={(e) => set(i, "name", e.target.value)} maxLength={40} placeholder={i === 0 ? "e.g. Focus" : "e.g. Risk"} /></div>
+              <div className="field"><label htmlFor="fld-color">Color</label><input id="fld-color" type="color" value={/^#[0-9a-fA-F]{6}$/.test(x.color) ? x.color : "#FDE047"} onChange={(e) => set(i, "color", e.target.value)} style={{ width: "100%", height: 40, padding: 2 }} /></div>
             </div>
           ))}
         </div>
@@ -3296,14 +3329,14 @@ function FeatureAlertsModal({ onClose, flash, onChanged }: { onClose: () => void
         <div className="dhead"><h2>Feature alerts</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>
         <div className="dbody">
           <p className="lead" style={{ marginBottom: 12 }}>Announce a new feature to the people it matters to. Each person sees it until they dismiss it.</p>
-          <div className="field req"><label>Title</label><input value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Reviewers can now add notes" maxLength={160} /></div>
-          <div className="field req"><label>Message</label><textarea value={body} onChange={(e) => setBody(e.target.value)} rows={3} placeholder="What changed and what to do with it" maxLength={2000} /></div>
+          <div className="field req"><label htmlFor="fld-title">Title</label><input id="fld-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Reviewers can now add notes" maxLength={160} /></div>
+          <div className="field req"><label htmlFor="fld-message">Message</label><textarea id="fld-message" value={body} onChange={(e) => setBody(e.target.value)} rows={3} placeholder="What changed and what to do with it" maxLength={2000} /></div>
           <div className="two">
-            <div className="field"><label>Link <span className="hint">(optional)</span></label><input value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://…" /></div>
-            <div className="field"><label>Link label <span className="hint">(optional)</span></label><input value={linkLabel} onChange={(e) => setLinkLabel(e.target.value)} placeholder="Learn more" /></div>
+            <div className="field"><label htmlFor="fld-link-optional">Link <span className="hint">(optional)</span></label><input id="fld-link-optional" value={linkUrl} onChange={(e) => setLinkUrl(e.target.value)} placeholder="https://…" /></div>
+            <div className="field"><label htmlFor="fld-link-label-optional">Link label <span className="hint">(optional)</span></label><input id="fld-link-label-optional" value={linkLabel} onChange={(e) => setLinkLabel(e.target.value)} placeholder="Learn more" /></div>
           </div>
-          <div className="field"><label>Who should see it</label>
-            <div className="rolechecks">
+          <div className="field"><span className="flabel" id="fld-aud-label">Who should see it</span>
+            <div className="rolechecks" role="group" aria-labelledby="fld-aud-label">
               {ALERT_AUD.map(([k, label]) => (
                 <label key={k} className={`rolechk${aud.has(k) ? " on" : ""}`}>
                   <input type="checkbox" checked={aud.has(k)} onChange={() => toggleAud(k)} />
@@ -3312,7 +3345,7 @@ function FeatureAlertsModal({ onClose, flash, onChanged }: { onClose: () => void
               ))}
             </div>
           </div>
-          {err && <div className="err">{err}</div>}
+          {err && <div className="err" role="alert">{err}</div>}
           <div style={{ display: "flex", justifyContent: "flex-end", marginTop: 4 }}><button className="btn primary sm" onClick={create} disabled={busy}>{busy ? "Posting…" : "Post alert"}</button></div>
 
           <div className="hist" style={{ marginTop: 18 }}>

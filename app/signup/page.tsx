@@ -131,7 +131,7 @@ function SignupForm() {
               style={{ fontSize: 24, letterSpacing: 10, textAlign: "center", fontVariantNumeric: "tabular-nums" }}
               placeholder="0000" required autoFocus />
           </div>
-          {err && <div className="err">{err}</div>}
+          {err && <div className="err" role="alert">{err}</div>}
           <button className="btn primary" type="submit" disabled={busy} style={{ width: "100%", marginTop: 6 }}>
             {busy ? "Verifying…" : "Verify & create account"}
           </button>
@@ -161,7 +161,7 @@ function SignupForm() {
       <p className="lead">
         {joining ? <>You are joining <b>{invitedOrg}</b>.{invitedLinkName ? <> Your account will be linked to work assigned to <b>{invitedLinkName}</b>.</> : null}</> : "The first person to register an organization becomes its admin."}
       </p>
-      {inviteError && <div className="err" style={{ marginBottom: 12 }}>{inviteError} You can still create a new organization below, or ask your colleague for a fresh link.</div>}
+      {inviteError && <div className="err" role="alert" style={{ marginBottom: 12 }}>{inviteError} You can still create a new organization below, or ask your colleague for a fresh link.</div>}
       <form onSubmit={startSignup}>
         <div className="two">
           <div className="field">
@@ -206,7 +206,7 @@ function SignupForm() {
           <input type="checkbox" checked={accepted} onChange={(e) => setAccepted(e.target.checked)} style={{ marginTop: 2 }} />
           <span>I agree to the <a href="/terms" target="_blank" rel="noopener noreferrer">Terms of Service</a> and <a href="/privacy" target="_blank" rel="noopener noreferrer">Privacy Policy</a>.</span>
         </label>
-        {err && <div className="err">{err}</div>}
+        {err && <div className="err" role="alert">{err}</div>}
         <button className="btn primary" type="submit" disabled={busy || !accepted} style={{ width: "100%", marginTop: 6 }}>
           {busy ? "Sending code…" : "Continue"}
         </button>

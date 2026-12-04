@@ -4,7 +4,7 @@
    --accent-soft tints use the bright brand teal. Status keeps its own hues. */
 :root{
   --bg:#f4f6f8; --surface:#ffffff; --surface-2:#eef1f5; --surface-3:#e6eaf0;
-  --fg:#13223a; --muted:#5a6678; --faint:#8a94a4; --border:#dce1e8; --border-strong:#c6cdd8;
+  --fg:#13223a; --muted:#5a6678; --faint:#5f6a7b; --border:#dce1e8; --border-strong:#c6cdd8;
   --brand:#092950; --brand-ink:#ffffff;
   --accent:#0e7c84; --accent-fg:#ffffff; --accent-soft:#00a9b21f;
   --amber:#f3ad0d; --amber-soft:#f3ad0d26; --amber-ink:#13223a;
@@ -19,7 +19,7 @@
 }
 @media (prefers-color-scheme:dark){:root:not([data-theme="light"]){
   --bg:#0d1319; --surface:#151d26; --surface-2:#1b2631; --surface-3:#22303c;
-  --fg:#e8edf3; --muted:#9aa7b6; --faint:#6b7889; --border:#28333f; --border-strong:#36454f;
+  --fg:#e8edf3; --muted:#9aa7b6; --faint:#8e9aab; --border:#28333f; --border-strong:#36454f;
   --brand:#16436f; --brand-ink:#ffffff;
   --accent:#22c4ce; --accent-fg:#06222b; --accent-soft:#22c4ce24;
   --amber:#f8c43f; --amber-soft:#f8c43f26; --amber-ink:#13223a;
@@ -30,7 +30,7 @@
 }}
 :root[data-theme="dark"]{
   --bg:#0d1319; --surface:#151d26; --surface-2:#1b2631; --surface-3:#22303c;
-  --fg:#e8edf3; --muted:#9aa7b6; --faint:#6b7889; --border:#28333f; --border-strong:#36454f;
+  --fg:#e8edf3; --muted:#9aa7b6; --faint:#8e9aab; --border:#28333f; --border-strong:#36454f;
   --brand:#16436f; --brand-ink:#ffffff;
   --accent:#22c4ce; --accent-fg:#06222b; --accent-soft:#22c4ce24;
   --amber:#f8c43f; --amber-soft:#f8c43f26; --amber-ink:#13223a;
@@ -93,7 +93,7 @@ select,input,textarea{font-family:inherit;font-size:inherit;color:var(--fg)}
 .tab{padding:7px 13px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--muted);font-weight:500}
 .tab:hover{color:var(--fg);background:var(--surface-2)}
 .tab[aria-selected="true"]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
-.tab .cnt{opacity:.75;font-size:11px;margin-left:5px}
+.tab .cnt{font-size:11px;margin-left:5px}
 .groupbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
 .grouppanel{display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex:1;min-width:0;padding-left:10px;border-left:1px solid var(--border)}
 .grouppills{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
@@ -160,10 +160,11 @@ main{padding:16px;max-width:1600px;margin:0 auto}
 .pcard.isnew{border-color:var(--new-border);transition:border-color .8s linear}
 .rowbtn.isnew td:first-child,.prowx.isnew{box-shadow:inset 3px 0 0 var(--new-line);transition:box-shadow .8s linear}
 .card.isnew .title,.rowbtn.isnew .title,.pcard.isnew .pname-btn,.prowx.isnew .pname-btn,.pdtask.isnew .title{font-weight:700}
-.sr{font-family:var(--mono);font-size:11px;color:var(--accent);background:var(--accent-soft);padding:1px 6px;border-radius:5px}
+.sr{font-family:var(--mono);font-size:11px;color:color-mix(in srgb,var(--accent) 75%,var(--fg));background:var(--accent-soft);padding:1px 6px;border-radius:5px}
 
 /* status chip */
-.chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap;color:var(--c);background:color-mix(in srgb,var(--c) 13%,transparent);border:1px solid color-mix(in srgb,var(--c) 35%,transparent)}
+/* Text mixes the status hue toward the page foreground so every chip reaches 4.5:1 in both themes; the dot keeps the pure hue. */
+.chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap;color:color-mix(in srgb,var(--c) 55%,var(--fg));background:color-mix(in srgb,var(--c) 13%,transparent);border:1px solid color-mix(in srgb,var(--c) 35%,transparent)}
 .chip .dot{width:6px;height:6px;border-radius:50%;background:var(--c)}
 .chip.ns{--c:var(--s-notstarted)} .chip.ip{--c:var(--s-progress)} .chip.rv{--c:var(--s-review)}
 .chip.cp{--c:var(--s-complete)} .chip.ov{--c:var(--s-overdue)} .chip.bl{--c:var(--s-blocked)}
@@ -175,7 +176,7 @@ table.sheet th,table.sheet td{text-align:left;padding:9px 12px;border-bottom:1px
 table.sheet th{position:sticky;top:0;background:var(--surface-2);font-size:11px;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);z-index:1}
 table.sheet tr:hover td{background:var(--surface-2)}
 table.sheet td .title{font-weight:600}
-table.sheet .due.late{color:var(--s-overdue);font-weight:600}
+table.sheet .due.late{color:color-mix(in srgb,var(--s-overdue) 80%,var(--fg));font-weight:600}
 .rowbtn{cursor:pointer}
 
 /* report */
@@ -231,7 +232,7 @@ table.sheet .due.late{color:var(--s-overdue);font-weight:600}
 .typegrid{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:9px}
 .tychk{display:flex;align-items:center;gap:5px;font-size:12px;color:var(--muted)}
 .tychk input{accent-color:var(--accent);margin:0}
-.ptag{display:inline-block;font-size:10px;letter-spacing:.2px;color:var(--accent);background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);padding:0 6px;border-radius:5px;margin-left:5px;vertical-align:middle}
+.ptag{display:inline-block;font-size:10px;letter-spacing:.2px;color:color-mix(in srgb,var(--accent) 75%,var(--fg));background:var(--accent-soft);border:1px solid color-mix(in srgb,var(--accent) 30%,transparent);padding:0 6px;border-radius:5px;margin-left:5px;vertical-align:middle}
 
 .hint{color:var(--faint);font-size:12px}
 .toast{position:fixed;left:50%;bottom:16px;transform:translateX(-50%);z-index:80;background:var(--fg);color:var(--bg);padding:9px 16px;border-radius:999px;font-size:13px;font-weight:500;box-shadow:var(--shadow-lg)}
@@ -260,7 +261,7 @@ table.sheet .due.late{color:var(--s-overdue);font-weight:600}
 .banner-ok{background:color-mix(in srgb,var(--s-complete) 12%,transparent);border:1px solid color-mix(in srgb,var(--s-complete) 35%,transparent);color:var(--s-complete);padding:9px 12px;border-radius:var(--radius-sm);font-size:13px;margin-bottom:14px}
 
 @media (max-width:520px){ .two{grid-template-columns:1fr} .logo .sub{display:none} .pminput{width:100px} }
-@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+@media (prefers-reduced-motion:reduce){*{transition:none!important;animation:none!important}}
 
 /* ---- board views, products view, product board (ported from the board) ---- */
 .pbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
@@ -301,7 +302,7 @@ table.sheet .due.late{color:var(--s-overdue);font-weight:600}
 
 /* ---- highlights ---- */
 .tt-actions{display:inline-flex;align-items:center;gap:6px;flex:none}
-.hldot{width:18px;height:18px;border-radius:50%;border:1.5px solid var(--border-strong);background:transparent;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;padding:0}
+.hldot{position:relative;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--border-strong);background:transparent;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;padding:0}
 .hldot:hover{border-color:var(--accent)}
 td .hldot{margin:0 auto}
 .hlscrim{position:fixed;inset:0;z-index:70}
@@ -365,7 +366,7 @@ td .hldot{margin:0 auto}
 .tt-row{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
 .prbadge{font-size:10px;font-weight:700;letter-spacing:.3px;padding:1px 6px;border-radius:5px;white-space:nowrap;flex:none}
 .prbadge.p1{color:#fff;background:#e11d48}
-.prbadge.p2{color:#fff;background:#d97706}
+.prbadge.p2{color:#fff;background:#b45309}
 .prbadge.p3{color:var(--muted);background:transparent;border:1px solid var(--border-strong)}
 .pgrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
 .pcard{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:7px;min-width:0}
@@ -458,3 +459,23 @@ td .hldot{margin:0 auto}
 .orgdel-steps{font-size:11px;color:var(--faint);text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px}
 .stagingblock-card .orgdel-actions{display:flex;gap:8px;justify-content:center;flex-wrap:wrap}
 .stagingblock-card .orgdel-banner{text-align:left;margin-bottom:16px}
+
+/* ---- accessibility helpers ---- */
+.hldot::after{content:"";position:absolute;inset:-4px;border-radius:50%}
+.sr-only{position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0}
+.skiplink{position:absolute;left:12px;top:-60px;z-index:100;background:var(--accent);color:var(--accent-fg);padding:8px 14px;border-radius:var(--radius-sm);font-weight:600;text-decoration:none}
+.skiplink:focus{top:8px}
+main:focus{outline:none}
+/* Task titles on cards and rows are buttons so the keyboard can reach and open every task. */
+.cardopen{all:unset;cursor:pointer;font:inherit;font-weight:600;color:inherit;line-height:1.3;overflow-wrap:anywhere}
+.cardopen:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
+.card:has(.cardopen:focus-visible),tr:has(.cardopen:focus-visible) td{box-shadow:0 0 0 2px var(--accent)}
+tr:has(.cardopen:focus-visible) td{box-shadow:inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}
+/* The task form's error sits beside its buttons, always in view. */
+.dfoot{flex-wrap:wrap;align-items:center}
+.dfoot-err{margin:0 auto 0 0;flex:1 1 200px}
+[aria-invalid="true"]{border-color:var(--s-overdue)!important;box-shadow:0 0 0 2px color-mix(in srgb,var(--s-overdue) 35%,transparent)}
+.flabel{display:block;font-size:12px;color:var(--muted);margin-bottom:4px;font-weight:500}
+.field.req .flabel::after{content:" *";color:var(--s-overdue)}
+fieldset.plainset{border:0;padding:0;margin-left:0;margin-right:0;min-width:0}
+fieldset.plainset legend{padding:0}

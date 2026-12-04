@@ -42,7 +42,7 @@ function ResetForm() {
     return (
       <>
         <h1>Reset your password</h1>
-        <div className="err">This reset link is missing its token. Request a new link.</div>
+        <div className="err" role="alert">This reset link is missing its token. Request a new link.</div>
         <div className="foot"><Link href="/forgot">Request a new link</Link></div>
       </>
     );
@@ -70,7 +70,7 @@ function ResetForm() {
           <label htmlFor="confirm">Confirm new password</label>
           <PasswordInput id="confirm" autoComplete="new-password" value={confirm} onChange={setConfirm} />
         </div>
-        {err && <div className="err">{err}</div>}
+        {err && <div className="err" role="alert">{err}</div>}
         <button className="btn primary" type="submit" disabled={busy} style={{ width: "100%", marginTop: 6 }}>
           {busy ? "Saving…" : "Update password"}
         </button>

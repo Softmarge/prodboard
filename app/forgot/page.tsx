@@ -55,7 +55,7 @@ export default function ForgotPage() {
                 <label htmlFor="email">Email</label>
                 <input id="email" type="email" autoComplete="email" value={email} onChange={(e) => setEmail(e.target.value)} required />
               </div>
-              {err && <div className="err">{err}</div>}
+              {err && <div className="err" role="alert">{err}</div>}
               <button className="btn primary" type="submit" disabled={busy} style={{ width: "100%", marginTop: 6 }}>
                 {busy ? "Sending…" : "Send reset link"}
               </button>
