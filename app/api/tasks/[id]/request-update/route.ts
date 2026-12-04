@@ -15,7 +15,11 @@ export const runtime = "nodejs";
 // POST -> create a request and email the owner immediately.
 
 async function mayRequest(user: SessionUser, task: { assignerUserId: string | null; teamId: string | null }): Promise<boolean> {
-  if (isAdmin(user) || canWrite(user)) return true;
+  if (isAdmin(user)) return true;
+  if (canWrite(user)) {
+    const { canManageTask } = await import("@/lib/policy");
+    if (await canManageTask(user, task)) return true;
+  }
   if (task.assignerUserId && task.assignerUserId === user.uid) return true;
   if (task.teamId) {
     const { managedTeamIds } = await import("@/lib/teamAuth");

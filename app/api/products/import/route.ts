@@ -42,6 +42,9 @@ export const POST = withAuth(async (user, req) => {
 
   let created = 0;
   let skipped = 0;
+  // Imported products land in the importing admin's primary team (or General).
+  const { defaultTeamId } = await import("@/lib/policy");
+  const teamId = await defaultTeamId(user);
   for (const r of data.rows) {
     const name = r.name.trim();
     const type = normType(r.type || "");
@@ -50,7 +53,7 @@ export const POST = withAuth(async (user, req) => {
     if (seen.has(k)) { skipped++; continue; }
     seen.add(k);
     await prisma.product.create({
-      data: { name, type, pm: r.pm?.trim() || null, organizationId: user.oid, createdBy: user.name },
+      data: { name, type, pm: r.pm?.trim() || null, teamId, organizationId: user.oid, createdBy: user.name },
     });
     created++;
   }

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { cookies } from "next/headers";
 import { getSession } from "@/lib/auth";
+import { currentUser } from "@/lib/api";
 import { prisma } from "@/lib/db";
 import Dashboard from "@/app/components/Dashboard";
 import StagingGate from "@/app/components/StagingGate";
@@ -13,8 +14,12 @@ import { stagingGateOn, stagingUnlockToken, STAGING_COOKIE } from "@/lib/staging
 export const dynamic = "force-dynamic";
 
 export default async function DashboardPage() {
-  const user = await getSession();
-  if (!user) redirect("/login");
+  // Identity from the token; role, capabilities, name and email from the
+  // database. A revoked or outdated session is cleared and sent to sign-in.
+  if (!(await getSession())) redirect("/login");
+  const cur = await currentUser();
+  if (!cur) redirect("/api/auth/logout");
+  const user = cur.user;
 
   // On staging, every user sees the test-environment banner and must enter the
   // staging passcode (held only in server env, emailed to admins on request) to
@@ -54,10 +59,15 @@ export default async function DashboardPage() {
   if (acct.mustChangeEmail) return <ChangeEmailRequired email={user.email} />;
 
   const leadRows = await prisma.teamLead.findMany({ where: { userId: user.uid }, select: { teamId: true } });
+  // Teams this person may change work in (null = all, for admins). The server
+  // enforces the same rule; this only hides buttons that would be refused.
+  const { writeScope } = await import("@/lib/policy");
+  const scope = await writeScope(user);
+  const writeTeamIds = scope.all ? null : Array.from(scope.teamIds);
 
   return (
     <Dashboard
-      me={{ id: user.uid, name: user.name, email: user.email, role: user.role, viewAll: user.viewAll === true, capPm: user.capPm === true, capOwner: user.capOwner === true, capReviewer: user.capReviewer === true, leadTeamIds: leadRows.map((r: any) => r.teamId) }}
+      me={{ id: user.uid, name: user.name, email: user.email, role: user.role, viewAll: user.viewAll === true, capPm: user.capPm === true, capOwner: user.capOwner === true, capReviewer: user.capReviewer === true, leadTeamIds: leadRows.map((r: any) => r.teamId), writeTeamIds }}
     />
   );
 }

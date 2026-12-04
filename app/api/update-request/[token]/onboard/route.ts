@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { hashPassword, setSession } from "@/lib/auth";
+import { hashPassword, setSession, sessionFromAccount } from "@/lib/auth";
 import { json, error } from "@/lib/api";
 import { passwordProblem } from "@/lib/password";
 import { domainAllowed } from "@/lib/domains";
@@ -83,6 +83,9 @@ export async function POST(req: Request, { params }: { params: { token: string }
     await prisma.teamMembership.create({ data: { userId: user.id, teamId: r.task.teamId, status: "active", isPrimary: true } }).catch(() => {});
   }
 
+  const { joinGeneralIfTeamless } = await import("@/lib/policy");
+  await joinGeneralIfTeamless(user.id, org.id);
+
   await prisma.updateRequest.update({ where: { id: r.id }, data: { onboardedUserId: user.id } });
   await prisma.activity.create({ data: { type: "note", taskId: r.taskId, content: `${displayName} joined ProdBoard from an update request`, author: displayName, organizationId: org.id } });
   if (r.requestedById) {
@@ -90,6 +93,6 @@ export async function POST(req: Request, { params }: { params: { token: string }
     await notifyTask(org.id, { taskId: r.taskId, type: "member_joined", text: `${displayName} joined ProdBoard after answering your update request`, to: [r.requestedById] });
   }
 
-  await setSession({ uid: user.id, oid: org.id, role: user.role, name: user.name, email: user.email, viewAll: false, capPm: false, capOwner: false, capReviewer: false });
+  await setSession(sessionFromAccount(user as any));
   return json({ ok: true });
 }

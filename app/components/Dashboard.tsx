@@ -34,7 +34,7 @@ import {
   todayYMD,
 } from "./helpers";
 
-type Me = { id: string; name: string; email: string; role: Role; viewAll?: boolean; capPm?: boolean; capOwner?: boolean; capReviewer?: boolean; leadTeamIds?: string[] };
+type Me = { id: string; name: string; email: string; role: Role; viewAll?: boolean; capPm?: boolean; capOwner?: boolean; capReviewer?: boolean; leadTeamIds?: string[]; writeTeamIds?: string[] | null };
 type HlPreset = { name: string; color: string };
 type PresenceMember = { id: string; name: string; role: Role; lastSeenAt: string | null; online: boolean };
 
@@ -348,6 +348,19 @@ export default function Dashboard({ me }: { me: Me }) {
   const mode: Mode = hats.includes(chosenMode) ? chosenMode : hats[0];
   // Effective capability under the current mode (the server still checks the real one).
   const canWrite = mode === "pm";
+  // Team-scoped write rights (the server enforces the same rule): a manager may
+  // change only work in their own teams; null means every team (admin).
+  const writeSet = useMemo(() => (me.writeTeamIds ? new Set(me.writeTeamIds) : null), [me.writeTeamIds]);
+  const productWritable = useCallback((p?: Product | null) => {
+    if (!canWrite || !p) return false;
+    return !writeSet || (!!p.teamId && writeSet.has(p.teamId));
+  }, [canWrite, writeSet]);
+  const taskWritable = useCallback((t?: Task | null) => {
+    if (!canWrite || !t) return false;
+    if (!writeSet) return true;
+    const team = t.teamId ?? (t.productId ? productById[t.productId]?.teamId : null);
+    return !!team && writeSet.has(team);
+  }, [canWrite, writeSet, productById]);
   const ownerActing = mode === "owner";
   const reviewerActing = mode === "reviewer";
   const canOwnerCreate = ownerActing || reviewerActing; // owners/reviewers may create tasks they own
@@ -416,6 +429,7 @@ export default function Dashboard({ me }: { me: Me }) {
 
   function moveStatus(id: string, ns: StatusKey) {
     const t = tasks.find((x) => x.id === id); if (!t || t.status === ns || asOf) return;
+    if (!taskWritable(t)) { flash("This task belongs to a team you are not in"); return; }
     // Moving out of Not started needs a start and due date: open the editor to fill them.
     if (ns !== "NOT_STARTED" && (!t.startDate || !t.dueDate)) {
       setTaskModal({ open: true, editing: t, preStatus: ns });
@@ -582,9 +596,9 @@ export default function Dashboard({ me }: { me: Me }) {
           </div>
         )}
         {loading ? <div className="empty"><h3>Loading…</h3></div>
-          : productBoardId ? <ProductBoard product={productById[productBoardId]} tasks={tasks.filter((t) => t.productId === productBoardId)} asOf={asOf} activity={activity} pbView={pbView} setPbView={(v) => { setPbView(v); lsSet("pdt_pbview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} onBack={() => setProductBoardId(null)} onOpenTask={setDrawerTaskId} onAdd={() => setTaskModal({ open: true, editing: null, preProduct: productBoardId })} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
-          : view === "board" ? <Board tasks={visible.filter((t) => !t.pending)} allCount={scopedTasks.filter((t) => !t.pending).length} asOf={asOf} activity={activity} boardView={boardView} setBoardView={(v) => { setBoardView(v); lsSet("pdt_bview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} onOpenTask={setDrawerTaskId} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
-          : view === "products" || view === "myproducts" ? <ProductsView products={view === "myproducts" ? myProducts : scopedProducts} tasks={scopedTasks} layout={productLayout} setLayout={(l) => { setProductLayout(l); lsSet("pdt_plo", l); }} sort={productSort} setSort={(s) => { setProductSort(s); lsSet("pdt_psort", s); }} query={productQuery} setQuery={setProductQuery} showDecom={showDecom} setShowDecom={setShowDecom} canWrite={canWrite} isAdmin={isAdmin} onCreate={() => setProdCreateOpen(true)} onImport={() => setImportOpen(true)} onSettings={setProdSettings} onDetail={setDetailProduct} onAdd={(pid) => setTaskModal({ open: true, editing: null, preProduct: pid })} onDecom={toggleDecom} />
+          : productBoardId ? <ProductBoard product={productById[productBoardId]} tasks={tasks.filter((t) => t.productId === productBoardId)} asOf={asOf} activity={activity} pbView={pbView} setPbView={(v) => { setPbView(v); lsSet("pdt_pbview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={productWritable(productById[productBoardId])} canMoveTask={taskWritable} onBack={() => setProductBoardId(null)} onOpenTask={setDrawerTaskId} onAdd={() => setTaskModal({ open: true, editing: null, preProduct: productBoardId })} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
+          : view === "board" ? <Board tasks={visible.filter((t) => !t.pending)} allCount={scopedTasks.filter((t) => !t.pending).length} asOf={asOf} activity={activity} boardView={boardView} setBoardView={(v) => { setBoardView(v); lsSet("pdt_bview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={taskWritable} onOpenTask={setDrawerTaskId} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
+          : view === "products" || view === "myproducts" ? <ProductsView products={view === "myproducts" ? myProducts : scopedProducts} tasks={scopedTasks} layout={productLayout} setLayout={(l) => { setProductLayout(l); lsSet("pdt_plo", l); }} sort={productSort} setSort={(s) => { setProductSort(s); lsSet("pdt_psort", s); }} query={productQuery} setQuery={setProductQuery} showDecom={showDecom} setShowDecom={setShowDecom} canWrite={canWrite} canWriteProduct={productWritable} isAdmin={isAdmin} onCreate={() => setProdCreateOpen(true)} onImport={() => setImportOpen(true)} onSettings={setProdSettings} onDetail={setDetailProduct} onAdd={(pid) => setTaskModal({ open: true, editing: null, preProduct: pid })} onDecom={toggleDecom} />
           : view === "mytasks" ? <MyTasksView tasks={visible.filter((t) => t.ownerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} setTview={(v) => { setMyTaskView(v); lsSet("pdt_mtview", v); }} onOpenTask={setDrawerTaskId} claimableCount={claimable.length} onClaim={() => setClaimOpen(true)} />
           : view === "myreviews" ? <MyReviewsView tasks={visible.filter((t) => t.reviewerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} setTview={(v) => { setMyTaskView(v); lsSet("pdt_mtview", v); }} onOpenTask={setDrawerTaskId} />
           : view === "sheet" ? <Sheet tasks={visible.filter((t) => !t.pending)} asOf={asOf} activity={activity} dispName={dispName} onOpenTask={setDrawerTaskId} />
@@ -597,7 +611,7 @@ export default function Dashboard({ me }: { me: Me }) {
       </div>
 
       {taskModal.open && (
-        <TaskModal editing={taskModal.editing} preProduct={taskModal.preProduct ?? null} preStatus={taskModal.preStatus ?? null} products={products} teamOptions={teamOptions} people={people} registered={registeredOwners} srList={srList} tasks={tasks} members={presence} isAdmin={me.role === "ADMIN"}
+        <TaskModal editing={taskModal.editing} preProduct={taskModal.preProduct ?? null} preStatus={taskModal.preStatus ?? null} products={writeSet ? products.filter((p) => productWritable(p)) : products} teamOptions={teamOptions} people={people} registered={registeredOwners} srList={srList} tasks={tasks} members={presence} isAdmin={me.role === "ADMIN"}
           ownerMode={!!taskModal.ownerCreate} meName={me.name} pickProducts={pickable} involvedIds={involvedProductIds}
           onClose={() => setTaskModal({ open: false, editing: null })}
           onAddTeam={async (name) => { try { const r = await api("/api/teams", { method: "POST", body: JSON.stringify({ name }) }); setTeams(r.teams); return r.teams as string[]; } catch (e) { flash((e as Error).message); return teamOptions; } }}
@@ -605,14 +619,14 @@ export default function Dashboard({ me }: { me: Me }) {
       )}
 
       {drawerTask && (
-        <TaskDrawer task={drawerTask} activity={activity} dispName={dispName} asOf={asOf} canWrite={canWrite} ownerActing={ownerActing} reviewerActing={reviewerActing} meId={me.id} meName={me.name} members={presence}
+        <TaskDrawer task={drawerTask} activity={activity} dispName={dispName} asOf={asOf} canWrite={taskWritable(drawerTask)} ownerActing={ownerActing} reviewerActing={reviewerActing} meId={me.id} meName={me.name} members={presence}
           onClose={() => setDrawerTaskId(null)}
           onEdit={(t) => { setDrawerTaskId(null); setTaskModal({ open: true, editing: t, ownerCreate: canOwnerCreate }); }}
           onPosted={async (msg) => { await reloadWork(); flash(msg); }} />
       )}
 
       {detailProduct && productById[detailProduct] && (
-        <ProductDetail product={productById[detailProduct]} tasks={tasks.filter((t) => t.productId === detailProduct)} activity={activity} asOf={asOf} canWrite={canWrite}
+        <ProductDetail product={productById[detailProduct]} tasks={tasks.filter((t) => t.productId === detailProduct)} activity={activity} asOf={asOf} canWrite={productWritable(productById[detailProduct])}
           onClose={() => setDetailProduct(null)}
           onOpenTask={(id) => { setDetailProduct(null); setDrawerTaskId(id); }}
           onBoard={() => { const id = detailProduct; setDetailProduct(null); setProductBoardId(id); }}
@@ -647,7 +661,7 @@ export default function Dashboard({ me }: { me: Me }) {
           onCancel={() => { if (!moveBusy) setMoveConfirm(null); }}
         />
       )}
-      {inviteOpen && <InviteModal onClose={() => setInviteOpen(false)} flash={flash} />}
+      {inviteOpen && <InviteModal isAdmin={isAdmin} onClose={() => setInviteOpen(false)} flash={flash} />}
 
       {membersOpen && <MembersModal meId={me.id} onClose={() => setMembersOpen(false)} flash={flash} />}
       {teamsOpen && <TeamsModal isAdmin={isAdmin} onClose={() => setTeamsOpen(false)} flash={flash} />}
@@ -752,8 +766,8 @@ function SortSelect({ value, onChange }: { value: string; onChange: (s: string) 
   );
 }
 
-function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, canWrite, onOpenTask, onMove }: {
-  tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void;
+function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, canWrite, canMoveTask, onOpenTask, onMove }: {
+  tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void;
 }) {
   const hl = useHl();
   const [over, setOver] = useState<string | null>(null);
@@ -776,7 +790,7 @@ function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, canWrite, onOp
                 const e = effectiveStatus(t, asOf || null, activity);
                 const c = hl.color(t.id);
                 return (
-                  <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}`} draggable={canDrag}
+                  <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}`} draggable={canDrag && (!canMoveTask || canMoveTask(t))}
                     style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${e.overdue ? "--s-overdue" : statusMeta(t.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }}
                     onDragStart={(ev) => { drag.current = t.id; try { ev.dataTransfer.setData("text/plain", t.id); ev.dataTransfer.effectAllowed = "move"; } catch {} }}
                     onDragEnd={() => { drag.current = null; }}
@@ -852,8 +866,8 @@ function ListBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { 
   );
 }
 
-function Board(props: { tasks: Task[]; allCount: number; asOf: string; activity: Activity[]; boardView: BoardView; setBoardView: (v: BoardView) => void; boardSort: string; setBoardSort: (s: string) => void; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void; onHlPresets: () => void; }) {
-  const { tasks, allCount, asOf, activity, boardView, setBoardView, boardSort, setBoardSort, cmpTasks, dispName, canWrite, onOpenTask, onMove, onHlPresets } = props;
+function Board(props: { tasks: Task[]; allCount: number; asOf: string; activity: Activity[]; boardView: BoardView; setBoardView: (v: BoardView) => void; boardSort: string; setBoardSort: (s: string) => void; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void; onHlPresets: () => void; }) {
+  const { tasks, allCount, asOf, activity, boardView, setBoardView, boardSort, setBoardSort, cmpTasks, dispName, canWrite, canMoveTask, onOpenTask, onMove, onHlPresets } = props;
   return (
     <>
       <div className="pbbar">
@@ -864,15 +878,15 @@ function Board(props: { tasks: Task[]; allCount: number; asOf: string; activity:
       </div>
       {!tasks.length ? (
         <div className="empty"><h3>{allCount ? "No tasks match these filters" : "No tasks yet"}</h3><p>{allCount ? "Adjust or clear the filters to see more." : canWrite ? "Add the first deliverable with + Task." : "Nothing has been added yet."}</p></div>
-      ) : boardView === "kanban" ? <KanbanBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} onOpenTask={onOpenTask} onMove={onMove} />
+      ) : boardView === "kanban" ? <KanbanBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={canMoveTask} onOpenTask={onOpenTask} onMove={onMove} />
         : boardView === "grid" ? <GridBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />
         : <ListBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />}
     </>
   );
 }
 
-function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; activity: Activity[]; pbView: BoardView; setPbView: (v: BoardView) => void; boardSort: string; setBoardSort: (s: string) => void; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; onBack: () => void; onOpenTask: (id: string) => void; onAdd: () => void; onMove: (id: string, ns: StatusKey) => void; onHlPresets: () => void; }) {
-  const { product, tasks, asOf, activity, pbView, setPbView, boardSort, setBoardSort, cmpTasks, dispName, canWrite, onBack, onOpenTask, onAdd, onMove, onHlPresets } = props;
+function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; activity: Activity[]; pbView: BoardView; setPbView: (v: BoardView) => void; boardSort: string; setBoardSort: (s: string) => void; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onBack: () => void; onOpenTask: (id: string) => void; onAdd: () => void; onMove: (id: string, ns: StatusKey) => void; onHlPresets: () => void; }) {
+  const { product, tasks, asOf, activity, pbView, setPbView, boardSort, setBoardSort, cmpTasks, dispName, canWrite, canMoveTask, onBack, onOpenTask, onAdd, onMove, onHlPresets } = props;
   if (!product) { onBack(); return null; }
   return (
     <>
@@ -887,7 +901,7 @@ function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; a
       </div>
       {!tasks.length ? (
         <div className="empty"><h3>No tasks in this product</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with + Task. It also appears on the Main Board."}</p></div>
-      ) : pbView === "kanban" ? <KanbanBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} onOpenTask={onOpenTask} onMove={onMove} />
+      ) : pbView === "kanban" ? <KanbanBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={canMoveTask} onOpenTask={onOpenTask} onMove={onMove} />
         : pbView === "grid" ? <GridBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />
         : <ListBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />}
     </>
@@ -1090,8 +1104,8 @@ function Feed({ activity, tasks }: { activity: Activity[]; tasks: Task[] }) {
 
 // ---------------- Products view ----------------
 const PSORTS: [string, string][] = [["name", "Name"], ["tasks", "Most tasks"], ["type", "Type"], ["pm", "Manager"]];
-function ProductsView(props: { products: Product[]; tasks: Task[]; layout: "cards" | "list"; setLayout: (l: "cards" | "list") => void; sort: string; setSort: (s: string) => void; query: string; setQuery: (q: string) => void; showDecom: boolean; setShowDecom: (b: boolean) => void; canWrite: boolean; isAdmin: boolean; onCreate: () => void; onImport: () => void; onSettings: (id: string) => void; onDetail: (id: string) => void; onAdd: (id: string) => void; onDecom: (id: string) => void; }) {
-  const { products, tasks, layout, setLayout, sort, setSort, query, setQuery, showDecom, setShowDecom, canWrite, isAdmin, onCreate, onImport, onSettings, onDetail, onAdd, onDecom } = props;
+function ProductsView(props: { products: Product[]; tasks: Task[]; layout: "cards" | "list"; setLayout: (l: "cards" | "list") => void; sort: string; setSort: (s: string) => void; query: string; setQuery: (q: string) => void; showDecom: boolean; setShowDecom: (b: boolean) => void; canWrite: boolean; canWriteProduct?: (p: Product) => boolean; isAdmin: boolean; onCreate: () => void; onImport: () => void; onSettings: (id: string) => void; onDetail: (id: string) => void; onAdd: (id: string) => void; onDecom: (id: string) => void; }) {
+  const { products, tasks, layout, setLayout, sort, setSort, query, setQuery, showDecom, setShowDecom, canWrite, canWriteProduct, isAdmin, onCreate, onImport, onSettings, onDetail, onAdd, onDecom } = props;
   const count = (id: string) => tasks.filter((t) => t.productId === id).length;
   let list = products.filter((p) => (showDecom ? true : !p.decommissioned));
   list = [...list].sort((a, b) => {
@@ -1103,11 +1117,13 @@ function ProductsView(props: { products: Product[]; tasks: Task[]; layout: "card
   const q = query.toLowerCase();
   if (q) list = list.filter((p) => `${p.name} ${p.type || ""} ${p.pm || ""}`.toLowerCase().includes(q));
 
+  // Per-product write right (team-scoped); falls back to the global flag.
+  const canP = (p: Product) => (canWriteProduct ? canWriteProduct(p) : canWrite);
   const actions = (p: Product) => (
     <>
-      {!p.decommissioned && canWrite && <button className="btn primary sm" onClick={() => onAdd(p.id)}>+ Task</button>}
-      {canWrite && <button className="btn sm" onClick={() => onSettings(p.id)}>Settings</button>}
-      {canWrite && <button className="btn ghost sm" onClick={() => onDecom(p.id)}>{p.decommissioned ? "Recommission" : "Decommission"}</button>}
+      {!p.decommissioned && canP(p) && <button className="btn primary sm" onClick={() => onAdd(p.id)}>+ Task</button>}
+      {canP(p) && <button className="btn sm" onClick={() => onSettings(p.id)}>Settings</button>}
+      {canP(p) && <button className="btn ghost sm" onClick={() => onDecom(p.id)}>{p.decommissioned ? "Recommission" : "Decommission"}</button>}
     </>
   );
   return (
@@ -1901,6 +1917,13 @@ function ProfileModal({ currentName, onClose, onSaved, flash }: { currentName: s
       setRelayed(!!d.relayed); setStep("code"); setBusy(false);
     } catch (e) { setErr((e as Error).message); setBusy(false); }
   }
+  async function signOutEverywhere() {
+    setErr(""); setBusy(true);
+    try {
+      await api("/api/auth/logout-all", { method: "POST" });
+      window.location.href = "/login";
+    } catch (e) { setErr((e as Error).message); setBusy(false); }
+  }
   async function verify() {
     if (!/^\d{4}$/.test(code)) { setErr("Enter the 4-digit code."); return; }
     setErr(""); setBusy(true);
@@ -1920,6 +1943,11 @@ function ProfileModal({ currentName, onClose, onSaved, flash }: { currentName: s
               <div className="field"><label htmlFor="pf-name">Display name</label><input id="pf-name" value={name} onChange={(e) => setName(e.target.value)} /></div>
               <div className="hint">Changing your name needs email verification and must be unique in your organization. It is how products are matched to you, so set it to the exact Manager name on your products (for example “Majesty”).</div>
               {err && <div className="err">{err}</div>}
+              <div className="field" style={{ marginTop: 18, paddingTop: 14, borderTop: "1px solid var(--border)" }}>
+                <label>Sessions</label>
+                <div className="hint" style={{ marginBottom: 8 }}>Signed in on a shared or lost device? This signs you out everywhere, including here.</div>
+                <button className="btn sm" onClick={signOutEverywhere} disabled={busy}>Sign out of all devices</button>
+              </div>
             </>
           ) : (
             <>
@@ -2502,9 +2530,9 @@ function ApprovalsView({ tasks, activity, dispName, onOpenTask }: { tasks: Task[
   );
 }
 
-type InviteRoleChoice = "" | "PM" | "VIEWER" | "TASK_OWNER" | "REVIEWER";
-function InviteModal({ onClose, flash }: { onClose: () => void; flash: (m: string) => void; }) {
-  const [role, setRole] = useState<InviteRoleChoice>(""); // "" = let them choose
+type InviteRoleChoice = "PM" | "VIEWER" | "TASK_OWNER" | "REVIEWER";
+function InviteModal({ isAdmin, onClose, flash }: { isAdmin: boolean; onClose: () => void; flash: (m: string) => void; }) {
+  const [role, setRole] = useState<InviteRoleChoice>("PM"); // the link pins the role; the invitee cannot change it
   const [firstName, setFirstName] = useState("");
   const [surname, setSurname] = useState("");
   const [linkName, setLinkName] = useState("");
@@ -2529,7 +2557,7 @@ function InviteModal({ onClose, flash }: { onClose: () => void; flash: (m: strin
       const d = await api("/api/invite", {
         method: "POST",
         body: JSON.stringify({
-          role: role || null,
+          role,
           firstName: firstName.trim() || undefined,
           surname: surname.trim() || undefined,
           linkName: linkName.trim() || undefined,
@@ -2551,8 +2579,7 @@ function InviteModal({ onClose, flash }: { onClose: () => void; flash: (m: strin
     role === "VIEWER" ? "Viewer (read-only)"
     : role === "PM" ? "Manager"
     : role === "TASK_OWNER" ? "Task owner"
-    : role === "REVIEWER" ? "Reviewer"
-    : "their choice of role";
+    : "Reviewer";
   const named = [firstName.trim(), surname.trim()].filter(Boolean).join(" ");
 
   return (
@@ -2566,13 +2593,12 @@ function InviteModal({ onClose, flash }: { onClose: () => void; flash: (m: strin
           <div className="field">
             <label htmlFor="invite-role">Invite as</label>
             <select id="invite-role" value={role} onChange={(e) => onSetting(setRole)(e.target.value as InviteRoleChoice)}>
-              <option value="">Let them choose</option>
               <option value="PM">Manager</option>
-              <option value="VIEWER">Viewer (read-only)</option>
+              {isAdmin && <option value="VIEWER">Viewer (read-only, whole organization)</option>}
               <option value="TASK_OWNER">Task owner (sees only their tasks)</option>
               <option value="REVIEWER">Reviewer (sees only tasks they review)</option>
             </select>
-            <div className="hint" style={{ marginTop: 4 }}>Leave as “Let them choose” to not preselect a role. A link can never grant admin. You can also grant a task owner or reviewer viewer access later under Members.</div>
+            <div className="hint" style={{ marginTop: 4 }}>The link sets this role; the person cannot change it when they sign up. A link can never grant admin.{isAdmin ? " You can also grant a task owner or reviewer viewer access later under Members." : " Only an admin can invite a Viewer."} Each link works once and expires after 7 days.</div>
           </div>
 
           {teamOpts.length > 0 && (
@@ -2625,7 +2651,7 @@ function InviteModal({ onClose, flash }: { onClose: () => void; flash: (m: strin
                 <button className="btn ghost sm" onClick={createLink} disabled={busy}>New link</button>
                 <button className="btn primary sm" onClick={copy}>Copy link</button>
               </div>
-              <div className="hint" style={{ marginTop: 10 }}>This link invites as <b>{inviteRoleLabel}</b>{named ? <>, prefilled for <b>{named}</b>. Create a separate link for each person you name.</> : <>. It is reusable, so anyone you share it with can join.</>}{linkName ? <> It will link the new account to tasks assigned to <b>{linkName}</b>.</> : null}{teamId ? <> They will join the <b>{teamOpts.find((t) => t.id === teamId)?.name || "selected"}</b> team.</> : null}</div>
+              <div className="hint" style={{ marginTop: 10 }}>This link invites as <b>{inviteRoleLabel}</b>{named ? <>, prefilled for <b>{named}</b>. Create a separate link for each person you name.</> : <>. It works once and expires in 7 days, so create one link per person.</>}{linkName ? <> It will link the new account to tasks assigned to <b>{linkName}</b>.</> : null}{teamId ? <> They will join the <b>{teamOpts.find((t) => t.id === teamId)?.name || "selected"}</b> team.</> : null}</div>
             </>
           )}
         </div>

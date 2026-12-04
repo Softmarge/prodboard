@@ -2,7 +2,7 @@ import { z } from "zod";
 import crypto from "crypto";
 import { prisma } from "@/lib/db";
 import { withAuth, json, error } from "@/lib/api";
-import { setSession } from "@/lib/auth";
+import { setSession, sessionFromAccount } from "@/lib/auth";
 import { nameTaken } from "@/lib/names";
 
 export const runtime = "nodejs";
@@ -41,6 +41,7 @@ export const POST = withAuth(async (user, req) => {
 
   const updated = await prisma.user.update({ where: { id: user.uid }, data: { name: pending.newName, firstName: pending.newName } });
   await prisma.pendingNameChange.delete({ where: { userId: user.uid } }).catch(() => {});
-  await setSession({ uid: user.uid, oid: user.oid, role: user.role, name: updated.name, email: user.email, viewAll: user.viewAll === true, capPm: user.capPm === true, capOwner: user.capOwner === true, capReviewer: user.capReviewer === true });
+  // Re-issue from the stored account so no stale role or version is carried over.
+  await setSession(sessionFromAccount(updated as any));
   return json({ ok: true, name: updated.name });
 });

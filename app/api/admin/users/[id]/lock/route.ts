@@ -19,6 +19,10 @@ export const POST = withAuth(async (user, req, params) => {
   if (params.id === user.uid) return error("You can't lock your own account.", 400);
   const target = await prisma.user.findFirst({ where: { id: params.id, organizationId: user.oid }, select: { id: true } });
   if (!target) return error("User not found.", 404);
-  await prisma.user.update({ where: { id: target.id }, data: { lockedAt: data.locked ? new Date() : null } });
+  // Locking also revokes every session, so unlocking later does not revive them.
+  await prisma.user.update({
+    where: { id: target.id },
+    data: data.locked ? { lockedAt: new Date(), sessionVersion: { increment: 1 } } : { lockedAt: null },
+  });
   return json({ ok: true, locked: data.locked });
 });

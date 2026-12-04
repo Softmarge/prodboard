@@ -1,23 +1,14 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { withAuth, json, error, canWrite, isOwnerOrReviewer } from "@/lib/api";
-import { isScopedPM, managedProductIds } from "@/lib/scope";
 
 export const runtime = "nodejs";
 
 const STATUSES = ["NOT_STARTED", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "COMPLETE"] as const;
 
-export const GET = withAuth(async (user) => {
-  let tasks = await prisma.task.findMany({
-    where: { organizationId: user.oid },
-    orderBy: { createdAt: "desc" },
-  });
-  if (isScopedPM(user)) {
-    const ids = await managedProductIds(user);
-    tasks = tasks.filter((t: any) => t.productId && ids.has(t.productId));
-  }
-  return json({ tasks });
-});
+// No list endpoint: the dashboard loads work through /api/bootstrap, which
+// applies each role's visibility rules. A raw organisation-wide list here let
+// restricted users read everything (security audit H-01).
 
 const Create = z.object({
   title: z.string().min(1).max(240),
@@ -75,6 +66,13 @@ export const POST = withAuth(async (user, req) => {
   });
   if (!product) return error("Pick a product in your organization.", 400);
 
+  // The task belongs to its product's team. A manager may only add work to a
+  // product in one of their own teams; an owner/reviewer proposal outside their
+  // work stays pending until that team's manager approves it (below).
+  const { writeScope, inScope, defaultTeamId, OUT_OF_SCOPE } = await import("@/lib/policy");
+  const teamId: string = (product as any).teamId ?? (await defaultTeamId(user));
+  if (privileged && !inScope(await writeScope(user), teamId)) return error(OUT_OF_SCOPE, 403);
+
   const { resolveOwnerUserId } = await import("@/lib/owner");
   const reviewerName = (data.reviewer || "").trim();
   const reviewerUserId = reviewerName ? await resolveOwnerUserId(user.oid, reviewerName) : null;
@@ -97,6 +95,8 @@ export const POST = withAuth(async (user, req) => {
       title: data.title.trim(),
       context: data.context?.trim() || null,
       productId: product.id,
+      teamId,
+      assignerUserId: user.uid,
       team: data.team.trim(),
       owner: ownerName,
       ownerUserId,

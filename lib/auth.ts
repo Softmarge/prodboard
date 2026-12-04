@@ -18,6 +18,9 @@ export type SessionUser = {
   capPm?: boolean; // also a PM (can manage)
   capOwner?: boolean; // also a Task owner
   capReviewer?: boolean; // also a Reviewer
+  // Session version: must equal User.sessionVersion or the session is revoked.
+  // Tokens issued before this field existed carry none and are refused once.
+  sv?: number;
 };
 
 function secret(): Uint8Array {
@@ -47,7 +50,7 @@ export async function createToken(user: SessionUser): Promise<string> {
 export async function readToken(token: string): Promise<SessionUser | null> {
   try {
     const { payload } = await jwtVerify(token, secret());
-    const { uid, oid, role, name, email, viewAll, capPm, capOwner, capReviewer } = payload as Record<string, unknown>;
+    const { uid, oid, role, name, email, viewAll, capPm, capOwner, capReviewer, sv } = payload as Record<string, unknown>;
     if (typeof uid !== "string" || typeof oid !== "string") return null;
     return {
       uid,
@@ -59,6 +62,7 @@ export async function readToken(token: string): Promise<SessionUser | null> {
       capPm: capPm === true,
       capOwner: capOwner === true,
       capReviewer: capReviewer === true,
+      sv: typeof sv === "number" ? sv : undefined,
     };
   } catch {
     return null;
@@ -85,4 +89,34 @@ export async function getSession(): Promise<SessionUser | null> {
   const token = cookies().get(SESSION_COOKIE)?.value;
   if (!token) return null;
   return readToken(token);
+}
+
+// Build the session payload from the account row as stored now, so a fresh
+// token never carries a stale role, capability or session version.
+export type AccountRow = {
+  id: string;
+  organizationId: string;
+  role: Role | string;
+  name: string;
+  email: string;
+  viewAll?: boolean | null;
+  capPm?: boolean | null;
+  capOwner?: boolean | null;
+  capReviewer?: boolean | null;
+  sessionVersion?: number | null;
+};
+
+export function sessionFromAccount(u: AccountRow): SessionUser {
+  return {
+    uid: u.id,
+    oid: u.organizationId,
+    role: u.role as Role,
+    name: u.name,
+    email: u.email,
+    viewAll: u.viewAll === true,
+    capPm: u.capPm === true,
+    capOwner: u.capOwner === true,
+    capReviewer: u.capReviewer === true,
+    sv: typeof u.sessionVersion === "number" ? u.sessionVersion : 0,
+  };
 }

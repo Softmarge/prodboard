@@ -2,6 +2,8 @@ import { NextResponse } from "next/server";
 import { getSession, clearSession, SessionUser } from "./auth";
 import { prisma } from "./db";
 import { rateLimit, tooMany, LIMITS } from "./ratelimit";
+import { sessionCurrent } from "./sessionCore";
+export { sessionCurrent };
 
 export type Handler = (ctx: {
   user: SessionUser;
@@ -71,16 +73,57 @@ export function isAdmin(user: SessionUser): boolean {
 const PENDING_OPEN_ANY = new Set(["/api/org/status"]);
 const PENDING_OPEN_ADMIN = new Set(["/api/admin/org/export", "/api/admin/org/delete/cancel"]);
 
-type AccountState = { lockedAt: Date | null; role: string; orgStatus: string; scheduledFor: Date | null };
+type AccountState = {
+  lockedAt: Date | null;
+  role: string;
+  name: string;
+  email: string;
+  viewAll: boolean;
+  capPm: boolean;
+  capOwner: boolean;
+  capReviewer: boolean;
+  sessionVersion: number;
+  organizationId: string;
+  orgStatus: string;
+  scheduledFor: Date | null;
+};
 
-// The user's lock, current role and organisation status in a single round trip.
+// The user's lock, role, capabilities, session version and organisation status
+// in a single round trip. Authorization uses these values, never the copies
+// signed into the session token, so a role change or lock bites immediately.
 async function accountState(uid: string): Promise<AccountState | null> {
   const rows = await prisma.$queryRaw<AccountState[]>`
-    SELECT u."lockedAt" AS "lockedAt", u."role"::text AS "role", o."status" AS "orgStatus", o."deletionScheduledFor" AS "scheduledFor"
+    SELECT u."lockedAt" AS "lockedAt", u."role"::text AS "role", u."name" AS "name", u."email" AS "email",
+           u."viewAll" AS "viewAll", u."capPm" AS "capPm", u."capOwner" AS "capOwner", u."capReviewer" AS "capReviewer",
+           u."sessionVersion" AS "sessionVersion", u."organizationId" AS "organizationId",
+           o."status" AS "orgStatus", o."deletionScheduledFor" AS "scheduledFor"
     FROM "User" u JOIN "Organization" o ON o."id" = u."organizationId"
     WHERE u."id" = ${uid}
     LIMIT 1`;
   return rows[0] ?? null;
+}
+
+/** The signed-in user with role, capabilities, name and email as they are in
+ *  the database now (the token only proves identity). Null when there is no
+ *  valid session, the account is gone, or the session was revoked. */
+export async function currentUser(): Promise<{ user: SessionUser; acct: AccountState } | null> {
+  const tokenUser = await getSession();
+  if (!tokenUser) return null;
+  const acct = await accountState(tokenUser.uid);
+  if (!acct || acct.organizationId !== tokenUser.oid || !sessionCurrent(tokenUser.sv, acct.sessionVersion)) return null;
+  const user: SessionUser = {
+    uid: tokenUser.uid,
+    oid: acct.organizationId,
+    role: acct.role as SessionUser["role"],
+    name: acct.name,
+    email: acct.email,
+    viewAll: acct.viewAll === true,
+    capPm: acct.capPm === true,
+    capOwner: acct.capOwner === true,
+    capReviewer: acct.capReviewer === true,
+    sv: acct.sessionVersion,
+  };
+  return { user, acct };
 }
 
 /** Wrap a route handler with auth; passes the session user through. */
@@ -88,16 +131,16 @@ export function withAuth(
   handler: (user: SessionUser, req: Request, params: Record<string, string>) => Promise<Response> | Response,
 ) {
   return async (req: Request, context: { params?: Record<string, string> }) => {
-    const user = await getSession();
-    if (!user) return error("Not signed in", 401);
+    if (!(await getSession())) return error("Not signed in", 401);
     // One query per request for the account and its organisation's status.
-    const acct = await accountState(user.uid);
-    // The account no longer exists (deleted with its organisation): the session
-    // is dead, so clear the cookie rather than carry on with a stale identity.
-    if (!acct) {
+    const cur = await currentUser();
+    // The account no longer exists (deleted with its organisation), or this
+    // session was revoked: clear the cookie rather than carry on.
+    if (!cur) {
       clearSession();
-      return error("Not signed in", 401);
+      return NextResponse.json({ error: "Your session has ended. Please sign in again.", signedOut: true }, { status: 401 });
     }
+    const { user, acct } = cur;
     // A locked account is blocked from everything, checked per request so a lock
     // takes effect on the user's very next action. The client's ping poll turns
     // the 403 into the locked screen for an idle tab.

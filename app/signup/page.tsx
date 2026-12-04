@@ -24,6 +24,7 @@ function SignupForm() {
   const [invitedOrg, setInvitedOrg] = useState<string | null>(null);
   const [invitedRole, setInvitedRole] = useState<string | null>(null);
   const [invitedLinkName, setInvitedLinkName] = useState<string | null>(null);
+  const [invitedTeam, setInvitedTeam] = useState<string | null>(null);
   const [inviteError, setInviteError] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [err, setErr] = useState("");
@@ -46,10 +47,11 @@ function SignupForm() {
         setInvitedOrg(d.organization);
         setInvitedRole(d.role || null);
         setInvitedLinkName(d.linkName || null);
+        setInvitedTeam(d.teamName || null);
         setForm((f) => ({
           ...f,
           organization: d.organization,
-          role: d.role || f.role,
+          role: d.role || "PM",
           firstName: d.firstName || f.firstName,
           surname: d.surname || f.surname,
         }));
@@ -177,22 +179,16 @@ function SignupForm() {
           <input id="org" value={form.organization} onChange={(e) => set("organization", e.target.value)} placeholder="e.g. Acme Rewards" required disabled={joining} />
           {joining && <div className="hint" style={{ marginTop: 4 }}>Set by your invite link and cannot be changed.</div>}
         </div>
-        <div className="field">
-          <label htmlFor="role">Role</label>
-          <select id="role" value={form.role} onChange={(e) => set("role", e.target.value)} disabled={joining && !!invitedRole}>
-            <option value="PM">Manager</option>
-            <option value="VIEWER">Viewer (read-only)</option>
-            {(invitedRole === "TASK_OWNER" || form.role === "TASK_OWNER") && <option value="TASK_OWNER">Task owner</option>}
-            {(invitedRole === "REVIEWER" || form.role === "REVIEWER") && <option value="REVIEWER">Reviewer</option>}
-          </select>
-          <div className="hint" style={{ marginTop: 4 }}>
-            {joining
-              ? (invitedRole
-                  ? <>Set to <b>{roleName(invitedRole)}</b> by your invite link. An admin can change it later under Members.</>
-                  : "Choose your role. An admin can change it later under Members.")
-              : "If you are the first to register this organization, you will be made admin automatically."}
+        {joining ? (
+          <div className="field">
+            <label>Role</label>
+            <div className="hint" style={{ fontSize: 14 }}>
+              Joining as <b>{roleName(invitedRole || "PM")}</b>{invitedTeam ? <> in <b>{invitedTeam}</b></> : null}. Your invite sets this; an admin can change it later under Members.
+            </div>
           </div>
-        </div>
+        ) : (
+          <div className="hint" style={{ margin: "4px 0 12px" }}>If you are the first to register this organization, you will be made admin automatically.</div>
+        )}
         <div className="field">
           <label htmlFor="email">Email</label>
           <input id="email" type="email" autoComplete="email" value={form.email} onChange={(e) => set("email", e.target.value)} required />

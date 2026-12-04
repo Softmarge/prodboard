@@ -190,7 +190,8 @@ model InviteLink {
   firstName      String? // optional prefill for the signup form
   surname        String? // optional prefill for the signup form
   linkName       String? // an existing free-text owner/reviewer label to link this account to on signup
-  usedAt         DateTime? // set when a named link is consumed; named links are single-use
+  usedAt         DateTime? // set when the link is consumed; every link is single-use
+  expiresAt      DateTime? // links stop working after this (7 days from creation); null only on legacy rows
   teamId         String? // optional team the invitee joins (as an active member) on signup
   team           Team?        @relation(fields: [teamId], references: [id], onDelete: SetNull)
   organizationId String
@@ -220,6 +221,7 @@ model User {
   activeGroupId  String? // last selected product group; null = Main (all products)
   lastSeenAt     DateTime? // updated by a heartbeat; drives online presence and last seen
   lockedAt       DateTime? // set when an admin locks the account out; null = active
+  sessionVersion Int       @default(0) // bumped to revoke every session (sign out everywhere, password reset, lock); must match the token
   mustChangeEmail Boolean   @default(false) // admin requires an email change (domain rule); blocks the app until done
   domainExempt    Boolean   @default(false) // grandfathered past the org email-domain rule
   hlName1        String? // personal highlight preset 1 name

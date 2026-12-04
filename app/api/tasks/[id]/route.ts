@@ -34,7 +34,12 @@ export const PATCH = withAuth(async (user, req, params) => {
   // authored (e.g. to fix a wrong product), but not change its status here.
   const selfCreated = existing.ownerUserId === user.uid && (existing.createdBy || "") === user.name;
   const ownerEdit = !canWrite(user) && selfCreated;
-  if (!canWrite(user) && !ownerEdit) return error("You do not have permission to edit tasks.", 403);
+  // A manager may edit only tasks that belong to one of their teams.
+  const { writeScope, inScope, OUT_OF_SCOPE } = await import("@/lib/policy");
+  const scope = await writeScope(user);
+  const pmEdit = canWrite(user) && inScope(scope, (existing as any).teamId);
+  if (canWrite(user) && !pmEdit) return error(OUT_OF_SCOPE, 403);
+  if (!pmEdit && !ownerEdit) return error("You do not have permission to edit tasks.", 403);
 
   let data;
   try {
@@ -46,11 +51,16 @@ export const PATCH = withAuth(async (user, req, params) => {
   // An owner editing their own task cannot change the owner or the status here.
   if (ownerEdit) { data.owner = undefined; data.status = undefined; }
 
+  let movedTeamId: string | null = null;
   if (data.productId) {
     const product = await prisma.product.findFirst({
       where: { id: data.productId, organizationId: user.oid },
     });
     if (!product) return error("Pick a product in your organization.", 400);
+    // Moving a task to another product moves it to that product's team, which
+    // a manager must also belong to.
+    if (pmEdit && !inScope(scope, (product as any).teamId)) return error(OUT_OF_SCOPE, 403);
+    movedTeamId = (product as any).teamId ?? null;
   }
 
   // Work out the task's state after this patch so we can enforce the date rule:
@@ -70,6 +80,7 @@ export const PATCH = withAuth(async (user, req, params) => {
   if (data.title !== undefined) patch.title = data.title.trim();
   if (data.context !== undefined) patch.context = data.context.trim() || null;
   if (data.productId !== undefined) patch.productId = data.productId;
+  if (movedTeamId) patch.teamId = movedTeamId;
   if (data.team !== undefined) patch.team = data.team.trim();
   if (data.owner !== undefined) {
     patch.owner = data.owner.trim();
@@ -146,6 +157,8 @@ export const DELETE = withAuth(async (user, _req, params) => {
   if (!canWrite(user)) return error("You do not have permission to delete tasks.", 403);
   const existing = await prisma.task.findFirst({ where: { id: params.id, organizationId: user.oid } });
   if (!existing) return error("Task not found.", 404);
+  const { canManageTask, OUT_OF_SCOPE } = await import("@/lib/policy");
+  if (!(await canManageTask(user, existing as any))) return error(OUT_OF_SCOPE, 403);
   await prisma.task.delete({ where: { id: existing.id } });
   return json({ ok: true });
 });

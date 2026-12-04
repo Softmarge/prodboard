@@ -1,5 +1,5 @@
 import { json, error } from "@/lib/api";
-import { resolveInvite, INVITE_USED_MESSAGE, INVITE_CLOSED_MESSAGE } from "@/lib/invite";
+import { resolveInvite, INVITE_USED_MESSAGE, INVITE_CLOSED_MESSAGE, INVITE_EXPIRED_MESSAGE } from "@/lib/invite";
 
 export const runtime = "nodejs";
 
@@ -12,7 +12,8 @@ export async function GET(_req: Request, { params }: { params: { token: string }
   const resolved = await resolveInvite(token);
   if (!resolved) return error("This invite link is invalid.", 404);
   if (resolved.closed) return error(INVITE_CLOSED_MESSAGE, 410);
-  if (resolved.named && resolved.used) return error(INVITE_USED_MESSAGE, 410);
+  if (resolved.used) return error(INVITE_USED_MESSAGE, 410);
+  if (resolved.expired) return error(INVITE_EXPIRED_MESSAGE, 410);
   return json({
     organization: resolved.org.name,
     role: resolved.role,

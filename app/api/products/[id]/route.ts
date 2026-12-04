@@ -18,6 +18,8 @@ export const PATCH = withAuth(async (user, req, params) => {
     where: { id: params.id, organizationId: user.oid },
   });
   if (!existing) return error("Product not found.", 404);
+  const { canManageProduct, OUT_OF_SCOPE } = await import("@/lib/policy");
+  if (!(await canManageProduct(user, existing as any))) return error(OUT_OF_SCOPE, 403);
 
   let data;
   try {

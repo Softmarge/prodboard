@@ -89,6 +89,9 @@ export const POST = withAuth(async (user, req) => {
 
   const pkey = (n: string, t: string | null) => `${n.trim().toLowerCase()}|${(t || "").toLowerCase()}`;
   const productByKey = new Map<string, any>(existingProducts.map((p: any) => [pkey(p.name, p.type), p]));
+  // New products and tasks from the import land in the admin's primary team (or General).
+  const { defaultTeamId } = await import("@/lib/policy");
+  const importTeamId = await defaultTeamId(user);
   const usedRefs = new Set(existingTasks.map((t: any) => (t.serviceRequest || "").trim().toLowerCase()).filter(Boolean));
   const knownTeams = new Set([...TEAM_BASE, ...(org?.teams || [])].map((t) => t.toLowerCase()));
   const newTeams: string[] = [];
@@ -138,7 +141,7 @@ export const POST = withAuth(async (user, req) => {
     let product = productByKey.get(k);
     if (!product) {
       product = await prisma.product.create({
-        data: { name: productName, type, pm: null, organizationId: user.oid, createdBy: user.name },
+        data: { name: productName, type, pm: null, teamId: importTeamId, organizationId: user.oid, createdBy: user.name },
       });
       productByKey.set(k, product);
     }
@@ -161,6 +164,7 @@ export const POST = withAuth(async (user, req) => {
           title,
           context: (r.context || "").trim() || null,
           productId: product.id,
+          teamId: (product as any).teamId ?? importTeamId,
           team,
           owner: ownerLabel || "Unassigned",
           ownerUserId,

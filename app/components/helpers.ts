@@ -20,6 +20,7 @@ export type Product = {
   pm: string | null;
   type: string | null;
   decommissioned?: boolean;
+  teamId?: string | null; // owning team; drives who may change it
   createdBy?: string | null;
   createdAt?: string;
 };
@@ -28,6 +29,7 @@ export type Task = {
   title: string;
   context?: string | null;
   productId: string | null;
+  teamId?: string | null; // owning team; drives who may change it
   team: string;
   owner: string;
   ownerUserId?: string | null;

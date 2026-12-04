@@ -13,6 +13,8 @@ export const POST = withAuth(async (user, req, params) => {
   if (!canWrite(user)) return error("Only a PM can send a task back.", 403);
   const task = await prisma.task.findFirst({ where: { id: params.id, organizationId: user.oid } });
   if (!task) return error("Task not found.", 404);
+  const { canManageTask, OUT_OF_SCOPE } = await import("@/lib/policy");
+  if (!(await canManageTask(user, task as any))) return error(OUT_OF_SCOPE, 403);
   if (!task.pending) return error("This task is not awaiting approval.", 400);
 
   const product = task.productId ? await prisma.product.findUnique({ where: { id: task.productId }, select: { pm: true } }) : null;

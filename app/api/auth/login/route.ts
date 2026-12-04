@@ -1,7 +1,7 @@
 import { z } from "zod";
 import { cookies } from "next/headers";
 import { prisma } from "@/lib/db";
-import { verifyPassword, setSession } from "@/lib/auth";
+import { verifyPassword, setSession, sessionFromAccount } from "@/lib/auth";
 import { error, json } from "@/lib/api";
 import { STAGING_COOKIE } from "@/lib/staging";
 import { rateLimit, tooMany, clientIp, LIMITS } from "@/lib/ratelimit";
@@ -31,17 +31,7 @@ export async function POST(req: Request) {
   if (!user || !(await verifyPassword(data.password, user.passwordHash))) {
     return error("Email or password is incorrect.", 401);
   }
-  await setSession({
-    uid: user.id,
-    oid: user.organizationId,
-    role: user.role,
-    name: user.name,
-    email: user.email,
-    viewAll: (user as any).viewAll === true,
-    capPm: (user as any).capPm === true,
-    capOwner: (user as any).capOwner === true,
-    capReviewer: (user as any).capReviewer === true,
-  });
+  await setSession(sessionFromAccount(user as any));
   // Clear any staging unlock so the passcode is required on every login, not
   // just once per browser. A prior account's unlock must not admit the next.
   cookies().delete(STAGING_COOKIE);

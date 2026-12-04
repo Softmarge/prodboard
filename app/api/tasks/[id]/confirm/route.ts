@@ -11,6 +11,8 @@ export const POST = withAuth(async (user, req, params) => {
   if (!canWrite(user)) return error("Only a PM can confirm completion.", 403);
   const task = await prisma.task.findFirst({ where: { id: params.id, organizationId: user.oid } });
   if (!task) return error("Task not found.", 404);
+  const { canManageTask, OUT_OF_SCOPE } = await import("@/lib/policy");
+  if (!(await canManageTask(user, task as any))) return error(OUT_OF_SCOPE, 403);
 
   let data: z.infer<typeof Body> = {};
   try { data = Body.parse(await req.json()); } catch { data = {}; }

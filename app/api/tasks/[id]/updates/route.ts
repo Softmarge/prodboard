@@ -1,6 +1,6 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
-import { withAuth, json, error, canWrite } from "@/lib/api";
+import { withAuth, json, error } from "@/lib/api";
 
 export const runtime = "nodejs";
 
@@ -21,7 +21,11 @@ export const POST = withAuth(async (user, req, params) => {
   // Neither owner nor reviewer can change status here.
   const owns = task.ownerUserId === user.uid;
   const reviews = task.reviewerUserId === user.uid;
-  if (!canWrite(user) && !owns && !reviews) return error("You do not have permission to update tasks.", 403);
+  // Managers act as managers only on their own teams' tasks; elsewhere they keep
+  // just the owner/reviewer rights they would have anyway.
+  const { canManageTask } = await import("@/lib/policy");
+  const manager = await canManageTask(user, task as any);
+  if (!manager && !owns && !reviews) return error("This belongs to a team you are not in. Ask that team's lead or an admin.", 403);
 
   let data;
   try {
@@ -29,8 +33,8 @@ export const POST = withAuth(async (user, req, params) => {
   } catch {
     return error("Invalid update.");
   }
-  if (!canWrite(user)) data.status = undefined; // only a PM can change status here
-  if (!canWrite(user) && !owns) data.blocker = undefined; // reviewers post notes only
+  if (!manager) data.status = undefined; // only a PM can change status here
+  if (!manager && !owns) data.blocker = undefined; // reviewers post notes only
 
   const note = data.note?.trim() || "";
   const blockerChanged = data.blocker !== undefined && (data.blocker.trim() || "") !== (task.blocker || "");

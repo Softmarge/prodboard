@@ -1,7 +1,7 @@
 import { z } from "zod";
 import crypto from "crypto";
 import { prisma } from "@/lib/db";
-import { setSession } from "@/lib/auth";
+import { setSession, sessionFromAccount } from "@/lib/auth";
 import { error, json } from "@/lib/api";
 import { rateLimit, tooMany, clientIp, LIMITS } from "@/lib/ratelimit";
 
@@ -57,11 +57,12 @@ export async function POST(req: Request) {
   let invitedOrg = null;
   let resolvedInvite: Awaited<ReturnType<typeof import("@/lib/invite").resolveInvite>> = null;
   if (pending.inviteToken) {
-    const { resolveInvite, INVITE_USED_MESSAGE, INVITE_CLOSED_MESSAGE } = await import("@/lib/invite");
+    const { resolveInvite, INVITE_USED_MESSAGE, INVITE_CLOSED_MESSAGE, INVITE_EXPIRED_MESSAGE } = await import("@/lib/invite");
     resolvedInvite = await resolveInvite(pending.inviteToken);
     if (!resolvedInvite) return error("The invite link is no longer valid. Ask your colleague for a fresh one.", 400);
     if (resolvedInvite.closed) return error(INVITE_CLOSED_MESSAGE, 410);
-    if (resolvedInvite.named && resolvedInvite.used) return error(INVITE_USED_MESSAGE, 410);
+    if (resolvedInvite.used) return error(INVITE_USED_MESSAGE, 410);
+    if (resolvedInvite.expired) return error(INVITE_EXPIRED_MESSAGE, 410);
     invitedOrg = await prisma.organization.findUnique({ where: { id: resolvedInvite.org.id } });
     if (!invitedOrg) return error("The invite link is no longer valid. Ask your colleague for a fresh one.", 400);
   }
@@ -78,22 +79,33 @@ export async function POST(req: Request) {
     }
   }
 
-  const result = await prisma.$transaction(async (tx: any) => {
+  // Joining an existing organisation needs an invite (the role comes from it).
+  if (existingOrg && !invitedOrg) return error("That organization already exists. Ask one of its admins for an invite link.", 403);
+
+  let result: { org: any; user: any };
+  try {
+    result = await prisma.$transaction(async (tx: any) => {
+    // Claim the invite inside the transaction so two sign-ups racing on the same
+    // link cannot both succeed: only the first update finds it unused.
+    if (resolvedInvite?.linkId) {
+      const claimed = await tx.inviteLink.updateMany({ where: { id: resolvedInvite.linkId, usedAt: null }, data: { usedAt: new Date() } });
+      if (claimed.count !== 1) throw new Error("INVITE_USED");
+    }
     const org = existingOrg ?? (await tx.organization.create({ data: { name: orgName } }));
-    const isFirst = !existingOrg;
-    type JoinRole = "PM" | "VIEWER" | "TASK_OWNER" | "REVIEWER";
-    const role = invitedOrg ? (pending.role as JoinRole) : isFirst ? "ADMIN" : (pending.role as JoinRole);
+    // The invite's role (never the client's), or admin for a brand-new organisation.
+    const role = invitedOrg && resolvedInvite ? resolvedInvite.role : "ADMIN";
     const user = await tx.user.create({
       data: { name: pending.name, firstName: pending.firstName, surname: pending.surname, email, passwordHash: pending.passwordHash, role, organizationId: org.id },
     });
     await tx.pendingSignup.delete({ where: { email } });
     return { org, user };
-  });
-
-  // A named link is single-use: consume it so a reuse attempt is refused.
-  if (resolvedInvite?.linkId && resolvedInvite.named) {
-    const { markInviteUsed } = await import("@/lib/invite");
-    await markInviteUsed(resolvedInvite.linkId);
+    });
+  } catch (e) {
+    if ((e as Error).message === "INVITE_USED") {
+      const { INVITE_USED_MESSAGE } = await import("@/lib/invite");
+      return error(INVITE_USED_MESSAGE, 410);
+    }
+    throw e;
   }
 
   // If the invite linked this account to an existing free-text person, remember
@@ -125,16 +137,11 @@ export async function POST(req: Request) {
     }
   }
 
-  await setSession({
-    uid: result.user.id,
-    oid: result.org.id,
-    role: result.user.role,
-    name: result.user.name,
-    email: result.user.email,
-    viewAll: (result.user as any).viewAll === true,
-    capPm: (result.user as any).capPm === true,
-    capOwner: (result.user as any).capOwner === true,
-    capReviewer: (result.user as any).capReviewer === true,
-  });
+  // Nobody starts without a team: without one they could not create or edit
+  // anything under team-scoped permissions. Fall back to General.
+  const { joinGeneralIfTeamless } = await import("@/lib/policy");
+  await joinGeneralIfTeamless(result.user.id, result.org.id);
+
+  await setSession(sessionFromAccount(result.user as any));
   return json({ ok: true });
 }

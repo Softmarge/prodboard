@@ -69,18 +69,21 @@ export async function POST(req: Request) {
   let targetOrg = null;
   let invitedRole: "PM" | "VIEWER" | "TASK_OWNER" | "REVIEWER" | null = null;
   if (data.inviteToken) {
-    const { resolveInvite, INVITE_USED_MESSAGE, INVITE_CLOSED_MESSAGE } = await import("@/lib/invite");
+    const { resolveInvite, INVITE_USED_MESSAGE, INVITE_CLOSED_MESSAGE, INVITE_EXPIRED_MESSAGE } = await import("@/lib/invite");
     const resolved = await resolveInvite(data.inviteToken);
     if (!resolved) return error("This invite link is invalid. Ask your colleague for a fresh one.", 400);
     if (resolved.closed) return error(INVITE_CLOSED_MESSAGE, 410);
-    if (resolved.named && resolved.used) return error(INVITE_USED_MESSAGE, 410);
+    if (resolved.used) return error(INVITE_USED_MESSAGE, 410);
+    if (resolved.expired) return error(INVITE_EXPIRED_MESSAGE, 410);
     targetOrg = { id: resolved.org.id };
     invitedRole = resolved.role;
   } else {
     const orgName = (data.organization || "").trim();
     if (!orgName) return error("Enter an organization name.");
     targetOrg = await prisma.organization.findUnique({ where: { name: orgName } });
-    if (targetOrg && targetOrg.status !== "ACTIVE") return error("This workspace is no longer accepting members.", 410);
+    // Joining an existing organisation always needs an invite, which sets the
+    // role. Open sign-up (when enabled) can only create a new organisation.
+    if (targetOrg) return error("That organization already exists. Ask one of its admins for an invite link.", 403);
   }
   if (targetOrg) {
     const { nameTaken } = await import("@/lib/names");
@@ -104,7 +107,9 @@ export async function POST(req: Request) {
     surname,
     passwordHash: await hashPassword(data.password),
     organization: data.inviteToken ? null : (data.organization || "").trim(),
-    role: invitedRole ?? data.role ?? "PM",
+    // Joining by invite: the role is the link's, never the client's choice.
+    // A brand-new organisation makes its creator the admin at verify.
+    role: invitedRole ?? "PM",
     inviteToken: data.inviteToken ?? null,
     codeHash: hashCode(code),
     attempts: 0,

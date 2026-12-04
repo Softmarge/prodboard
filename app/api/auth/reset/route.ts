@@ -29,7 +29,8 @@ export async function POST(req: Request) {
   }
 
   await prisma.$transaction(async (tx: any) => {
-    await tx.user.update({ where: { id: reset.userId }, data: { passwordHash: await hashPassword(data.password) } });
+    // A new password ends every existing session for this account (audit H-02).
+    await tx.user.update({ where: { id: reset.userId }, data: { passwordHash: await hashPassword(data.password), sessionVersion: { increment: 1 } } });
     await tx.passwordReset.update({ where: { id: reset.id }, data: { usedAt: new Date() } });
   });
 

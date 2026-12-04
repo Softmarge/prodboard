@@ -1,21 +1,12 @@
 import { z } from "zod";
 import { prisma } from "@/lib/db";
 import { withAuth, json, error, canWrite } from "@/lib/api";
-import { isScopedPM, managedProductIds } from "@/lib/scope";
 
 export const runtime = "nodejs";
 
-export const GET = withAuth(async (user) => {
-  let products = await prisma.product.findMany({
-    where: { organizationId: user.oid },
-    orderBy: { name: "asc" },
-  });
-  if (isScopedPM(user)) {
-    const ids = await managedProductIds(user);
-    products = products.filter((p: any) => ids.has(p.id));
-  }
-  return json({ products });
-});
+// No list endpoint: the dashboard loads work through /api/bootstrap, which
+// applies each role's visibility rules. A raw organisation-wide list here let
+// restricted users read everything (security audit H-01).
 
 const Create = z.object({
   name: z.string().min(1).max(160),
@@ -35,10 +26,14 @@ export const POST = withAuth(async (user, req) => {
   // A non-admin PM who leaves the PM blank manages the product themselves,
   // otherwise it would be invisible to them under scoping.
   const pm = data.pm?.trim() || (user.role === "PM" ? user.name : null);
+  // A new product belongs to the creator's primary team.
+  const { defaultTeamId } = await import("@/lib/policy");
+  const teamId = await defaultTeamId(user);
   const product = await prisma.product.create({
     data: {
       name: data.name.trim(),
       pm,
+      teamId,
       type,
       organizationId: user.oid,
       createdBy: user.name,

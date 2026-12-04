@@ -2,7 +2,7 @@ import { z } from "zod";
 import crypto from "crypto";
 import { prisma } from "@/lib/db";
 import { withAuth, json, error } from "@/lib/api";
-import { setSession } from "@/lib/auth";
+import { setSession, sessionFromAccount } from "@/lib/auth";
 import { domainAllowed } from "@/lib/domains";
 
 export const runtime = "nodejs";
@@ -51,9 +51,10 @@ export const POST = withAuth(async (user, req) => {
   }
 
   const oldEmail = user.email;
-  await prisma.user.update({ where: { id: user.uid }, data: { email: newEmail, mustChangeEmail: false } });
+  const updatedAcct = await prisma.user.update({ where: { id: user.uid }, data: { email: newEmail, mustChangeEmail: false } });
   await prisma.pendingEmailChange.delete({ where: { userId: user.uid } }).catch(() => {});
-  await setSession({ uid: user.uid, oid: user.oid, role: user.role, name: user.name, email: newEmail, viewAll: user.viewAll === true, capPm: user.capPm === true, capOwner: user.capOwner === true, capReviewer: user.capReviewer === true });
+  // Re-issue from the stored account so no stale role or version is carried over.
+  await setSession(sessionFromAccount(updatedAcct as any));
 
   // Audit: an activity entry and a notification to every admin.
   await prisma.activity.create({
