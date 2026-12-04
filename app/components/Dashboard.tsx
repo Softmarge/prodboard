@@ -136,10 +136,9 @@ export default function Dashboard({ me }: { me: Me }) {
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
   const [prodCreateOpen, setProdCreateOpen] = useState(false);
   const [prodSettings, setProdSettings] = useState<string | null>(null);
-  const [membersOpen, setMembersOpen] = useState(false);
   const [teamsOpen, setTeamsOpen] = useState(false);
-  const [orgSettingsOpen, setOrgSettingsOpen] = useState(false);
-  const [alertsManageOpen, setAlertsManageOpen] = useState(false);
+  // Org settings is one tabbed screen for admins: General, Members, Invites, Feature alerts.
+  const [orgTab, setOrgTab] = useState<OrgTab | null>(null);
   const [featureAlerts, setFeatureAlerts] = useState<{ id: string; title: string; body: string; linkUrl: string | null; linkLabel: string | null }[]>([]);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [importOpen, setImportOpen] = useState(false);
@@ -545,14 +544,7 @@ export default function Dashboard({ me }: { me: Me }) {
             </select>
           </label>
         )}
-        {/* Frequent admin actions stay one click away on wide screens; below 1,080 px they live in the account menu. */}
-        <div className="brand-inline">
-          {(isAdmin || isLead) && <button className="btn ghost sm" onClick={() => setInviteOpen(true)}>Invite</button>}
-          {isAdmin && mode === "pm" && <button className="btn ghost sm" onClick={() => setMembersOpen(true)}>Members</button>}
-          {(isAdmin || isLead) && mode === "pm" && <button className="btn ghost sm" onClick={() => setTeamsOpen(true)}>Teams</button>}
-          {isAdmin && mode === "pm" && <button className="btn ghost sm" onClick={() => setOrgSettingsOpen(true)}>Org settings</button>}
-          {isAdmin && mode === "pm" && <button className="btn ghost sm" onClick={() => setAlertsManageOpen(true)}>Alerts</button>}
-        </div>
+        {isAdmin && mode === "pm" && <button className="btn ghost sm orgbtn" onClick={() => setOrgTab("general")}>Org settings</button>}
         <div className="acctmenu">
           <button type="button" className="acctbtn" aria-haspopup="true" aria-expanded={acctOpen} aria-controls="acctpanel" onClick={() => setAcctOpen((o) => !o)} title="Account and settings">
             <span className="acct-avatar" aria-hidden="true">{(me.name || "?").trim().charAt(0).toUpperCase()}</span>
@@ -586,11 +578,11 @@ export default function Dashboard({ me }: { me: Me }) {
                 {(isAdmin || isLead) && (
                   <div className="acct-group">
                     <div className="acct-k">Workspace</div>
-                    {(isAdmin || isLead) && <button type="button" onClick={() => { setAcctOpen(false); setInviteOpen(true); }}>Invite people</button>}
-                    {isAdmin && mode === "pm" && <button type="button" onClick={() => { setAcctOpen(false); setMembersOpen(true); }}>Members</button>}
+                    {/* Admins reach Members, Invites and Feature alerts through Org settings. Leads cannot open
+                        Org settings, so they keep Invite here; so does an admin acting under another mode. */}
+                    {isAdmin && mode === "pm" && <button type="button" className="acct-narrow" onClick={() => { setAcctOpen(false); setOrgTab("general"); }}>Org settings</button>}
+                    {((isLead && !isAdmin) || (isAdmin && mode !== "pm")) && <button type="button" onClick={() => { setAcctOpen(false); setInviteOpen(true); }}>Invite people</button>}
                     {(isAdmin || isLead) && mode === "pm" && <button type="button" onClick={() => { setAcctOpen(false); setTeamsOpen(true); }}>Teams</button>}
-                    {isAdmin && mode === "pm" && <button type="button" onClick={() => { setAcctOpen(false); setOrgSettingsOpen(true); }}>Org settings</button>}
-                    {isAdmin && mode === "pm" && <button type="button" onClick={() => { setAcctOpen(false); setAlertsManageOpen(true); }}>Feature alerts</button>}
                   </div>
                 )}
                 <div className="acct-group"><button type="button" className="acct-signout" onClick={logout}>Sign out</button></div>
@@ -599,12 +591,6 @@ export default function Dashboard({ me }: { me: Me }) {
             </>
           )}
         </div>
-        <button className="iconbtn themebtn" title={darkNow ? "Switch to light theme" : "Switch to dark theme"} onClick={toggleTheme} aria-label={darkNow ? "Switch to light theme" : "Switch to dark theme"}>
-          {darkNow
-            ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
-            : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg>}
-        </button>
-        <button className="btn ghost sm brand-signout" onClick={logout}>Sign out</button>
       </header>
 
       <nav className="controls" aria-label="Views and filters">
@@ -767,12 +753,17 @@ export default function Dashboard({ me }: { me: Me }) {
           onCancel={() => { if (!decomBusy) setDecomConfirm(null); }}
         />
       )}
-            {inviteOpen && <InviteModal isAdmin={isAdmin} onClose={() => setInviteOpen(false)} flash={flash} />}
+      {inviteOpen && <InviteModal isAdmin={isAdmin} onClose={() => setInviteOpen(false)} flash={flash} />}
 
-      {membersOpen && <MembersModal meId={me.id} onClose={() => setMembersOpen(false)} flash={flash} />}
       {teamsOpen && <TeamsModal isAdmin={isAdmin} onClose={() => setTeamsOpen(false)} flash={flash} />}
-      {orgSettingsOpen && <OrgSettingsModal meId={me.id} onClose={() => setOrgSettingsOpen(false)} flash={flash} />}
-      {alertsManageOpen && <FeatureAlertsModal onClose={() => setAlertsManageOpen(false)} flash={flash} onChanged={loadFeatureAlerts} />}
+      {orgTab && (() => {
+        const tabs = <OrgTabs tab={orgTab} onTab={setOrgTab} />;
+        const close = () => setOrgTab(null);
+        if (orgTab === "members") return <MembersModal meId={me.id} onClose={close} flash={flash} tabs={tabs} />;
+        if (orgTab === "invites") return <InviteModal isAdmin={isAdmin} onClose={close} flash={flash} tabs={tabs} />;
+        if (orgTab === "alerts") return <FeatureAlertsModal onClose={close} flash={flash} onChanged={loadFeatureAlerts} tabs={tabs} />;
+        return <OrgSettingsModal meId={me.id} onClose={close} flash={flash} tabs={tabs} />;
+      })()}
 
       {groupsModalOpen && <GroupsModal groups={groups} products={products} tasks={tasks} onClose={() => setGroupsModalOpen(false)} onChanged={reloadWork} onActivate={activateGroup} flash={flash} />}
 
@@ -1215,6 +1206,29 @@ function Feed({ activity, tasks }: { activity: Activity[]; tasks: Task[] }) {
           </div>
         ); })}
       {activity.length > FEED_CAP ? <div className="hint" style={{ padding: "12px 4px" }}>Showing the latest {FEED_CAP} of {activity.length} events. Use the Weekly report for a specific period.</div> : null}
+    </div>
+  );
+}
+
+// ---------------- Org settings tabs ----------------
+type OrgTab = "general" | "members" | "invites" | "alerts";
+const ORG_TABS: [OrgTab, string][] = [["general", "General"], ["members", "Members"], ["invites", "Invites"], ["alerts", "Feature alerts"]];
+function OrgTabs({ tab, onTab }: { tab: OrgTab; onTab: (t: OrgTab) => void }) {
+  // Switching tabs swaps the screen inside the same frame; keep focus on the tab.
+  useEffect(() => { document.getElementById(`orgtab-${tab}`)?.focus({ preventScroll: true }); }, [tab]);
+  function onKey(e: React.KeyboardEvent<HTMLDivElement>) {
+    const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
+    if (!keys.includes(e.key)) return;
+    e.preventDefault();
+    const i = ORG_TABS.findIndex(([t]) => t === tab), n = ORG_TABS.length;
+    const j = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + n) % n;
+    onTab(ORG_TABS[j][0]);
+  }
+  return (
+    <div className="orgtabs" role="tablist" aria-label="Org settings sections" onKeyDown={onKey}>
+      {ORG_TABS.map(([t, label]) => (
+        <button key={t} id={`orgtab-${t}`} type="button" role="tab" aria-selected={tab === t} tabIndex={tab === t ? 0 : -1} className={`orgtab${tab === t ? " on" : ""}`} onClick={() => onTab(t)}>{label}</button>
+      ))}
     </div>
   );
 }
@@ -2660,7 +2674,7 @@ function ApprovalsView({ tasks, activity, dispName, onOpenTask }: { tasks: Task[
 }
 
 type InviteRoleChoice = "PM" | "VIEWER" | "TASK_OWNER" | "REVIEWER";
-function InviteModal({ isAdmin, onClose, flash }: { isAdmin: boolean; onClose: () => void; flash: (m: string) => void; }) {
+function InviteModal({ tabs, isAdmin, onClose, flash }: { tabs?: React.ReactNode; isAdmin: boolean; onClose: () => void; flash: (m: string) => void; }) {
   const [role, setRole] = useState<InviteRoleChoice>("PM"); // the link pins the role; the invitee cannot change it
   const [firstName, setFirstName] = useState("");
   const [surname, setSurname] = useState("");
@@ -2715,7 +2729,7 @@ function InviteModal({ isAdmin, onClose, flash }: { isAdmin: boolean; onClose: (
     <>
       <div className="scrim" onClick={onClose} />
       <div className="modal" role="dialog" aria-modal="true">
-        <div className="dhead"><h2>Invite a colleague</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>
+        <div className="dhead"><h2>{tabs ? "Org settings" : "Invite a colleague"}</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>{tabs}
         <div className="dbody">
           <p className="lead" style={{ marginBottom: 14 }}>Create a link to invite someone. Everything below is optional. Whoever signs up joins your organization automatically, with the organization locked in; they just set their email and password.</p>
 
@@ -2814,7 +2828,7 @@ function rolesPayload(set: Set<Role>) {
   };
 }
 
-function MembersModal({ meId, onClose, flash }: { meId: string; onClose: () => void; flash: (m: string) => void; }) {
+function MembersModal({ tabs, meId, onClose, flash }: { tabs?: React.ReactNode; meId: string; onClose: () => void; flash: (m: string) => void; }) {
   const [members, setMembers] = useState<Member[]>([]); const [loading, setLoading] = useState(true);
   const load = useCallback(async () => { try { setMembers((await api("/api/users")).users); } catch (e) { flash((e as Error).message); } finally { setLoading(false); } }, [flash]);
   useEffect(() => { load(); }, [load]);
@@ -2835,7 +2849,7 @@ function MembersModal({ meId, onClose, flash }: { meId: string; onClose: () => v
     <>
       <div className="scrim" onClick={onClose} />
       <div className="modal" role="dialog" aria-modal="true">
-        <div className="dhead"><h2>Members</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>
+        <div className="dhead"><h2>{tabs ? "Org settings" : "Members"}</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>{tabs}
         <div className="dbody">
           <div className="hint" style={{ marginBottom: 10 }}>Tick every role a person should have; they can hold more than one and switch between them with the Mode selector. Admins manage everything. Managers create and update products and tasks. Viewers have read-only access to the whole organization. Task owners and reviewers see only their own work. A member’s name must match the Manager name on their products for scoping to work.</div>
           {loading ? <div className="hint">Loading…</div> : (
@@ -2846,7 +2860,7 @@ function MembersModal({ meId, onClose, flash }: { meId: string; onClose: () => v
                 return (
                 <div className="prow" key={m.id}>
                   <div style={{ flex: 1, minWidth: 0 }}>
-                    <input defaultValue={m.name} onBlur={(e) => changeName(m.id, e.target.value, m.name)} style={{ fontWeight: 600, width: "100%", padding: "4px 6px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--surface-2)" }} />
+                    <input defaultValue={m.name} aria-label={`Display name for ${m.email || m.name}`} onBlur={(e) => changeName(m.id, e.target.value, m.name)} style={{ fontWeight: 600, width: "100%", padding: "4px 6px", border: "1px solid var(--border)", borderRadius: 6, background: "var(--surface-2)" }} />
                     <div className="hint">{m.email}{m.id === meId ? " · you" : ""}</div>
                   </div>
                   <div className="rolechecks">
@@ -3166,7 +3180,7 @@ type OrgUser = { id: string; name: string; email: string; role: Role; lockedAt: 
 
 function emailDom(email: string): string { return (email.split("@").pop() || "").toLowerCase(); }
 
-function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () => void; flash: (m: string) => void }) {
+function OrgSettingsModal({ tabs, meId, onClose, flash }: { tabs?: React.ReactNode; meId: string; onClose: () => void; flash: (m: string) => void }) {
   const [users, setUsers] = useState<OrgUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [domains, setDomains] = useState<string[]>([]);
@@ -3271,7 +3285,7 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
     <>
       <div className="scrim" onClick={onClose} />
       <div className="modal" role="dialog" aria-modal="true">
-        <div className="dhead"><h2>Org settings</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>
+        <div className="dhead"><h2>{tabs ? "Org settings" : "Org settings"}</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>{tabs}
         <div className="dbody">
           {/* Email domains */}
           <div className="hint" style={{ fontWeight: 600, margin: "2px 0 4px" }}>Email domains</div>
@@ -3380,7 +3394,7 @@ function audienceLabel(aud: string[]): string {
   if (!aud || !aud.length || aud.includes("all")) return "Everyone";
   return aud.map((a) => ALERT_AUD.find(([k]) => k === a)?.[1] || a).join(", ");
 }
-function FeatureAlertsModal({ onClose, flash, onChanged }: { onClose: () => void; flash: (m: string) => void; onChanged: () => void; }) {
+function FeatureAlertsModal({ tabs, onClose, flash, onChanged }: { tabs?: React.ReactNode; onClose: () => void; flash: (m: string) => void; onChanged: () => void; }) {
   type Row = { id: string; title: string; body: string; linkUrl: string | null; linkLabel: string | null; audience: string[]; active: boolean; dismissals: number; createdAt: string };
   const [rows, setRows] = useState<Row[]>([]);
   const [loading, setLoading] = useState(true);
@@ -3422,7 +3436,7 @@ function FeatureAlertsModal({ onClose, flash, onChanged }: { onClose: () => void
     <>
       <div className="scrim" onClick={onClose} />
       <div className="modal" role="dialog" aria-modal="true">
-        <div className="dhead"><h2>Feature alerts</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>
+        <div className="dhead"><h2>{tabs ? "Org settings" : "Feature alerts"}</h2><button className="iconbtn" onClick={onClose} aria-label="Close">✕</button></div>{tabs}
         <div className="dbody">
           <p className="lead" style={{ marginBottom: 12 }}>Announce a new feature to the people it matters to. Each person sees it until they dismiss it.</p>
           <div className="field req"><label htmlFor="fld-title">Title</label><input id="fld-title" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Reviewers can now add notes" maxLength={160} /></div>

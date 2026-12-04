@@ -483,7 +483,6 @@ fieldset.plainset legend{padding:0}
 /* ---- responsive header: account menu (Batch B) ---- */
 .brand>*{flex-shrink:0}
 .brand .logo{flex-shrink:1;min-width:0}
-.brand-inline{display:flex;align-items:center;gap:2px}
 .acctmenu{position:relative}
 .acctbtn{display:inline-flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:999px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font-weight:600;font-size:13px;min-height:38px;max-width:260px}
 .acctbtn:hover{background:var(--surface-2)}
@@ -502,10 +501,9 @@ fieldset.plainset legend{padding:0}
 .acct-group button:hover{background:var(--surface-2)}
 .acct-k{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);padding:6px 10px 2px}
 .acct-signout{color:var(--s-overdue)!important}
-.themebtn svg{display:block}
-@media (max-width:1199px){.brand-inline,.brand-signout,.themebtn{display:none}.acct-role{display:none}}
+@media (max-width:1199px){.acct-role{display:none}}
 @media (max-width:900px){.lastupd{display:none}}
-@media (max-width:600px){.brand{gap:8px;padding:8px 12px}.modepick,.acct-name,.acctbtn .caret{display:none}.acctbtn{padding:4px}.pp-word{display:none}.presencepill{padding:7px 10px}}
+@media (max-width:600px){.brand{gap:8px;padding:8px 12px}.orgbtn,.modepick,.acct-name,.acctbtn .caret{display:none}.acctbtn{padding:4px}.pp-word{display:none}.presencepill{padding:7px 10px}}
 
 /* ---- foldable filters (Batch B) ---- */
 .filterset{display:contents}
@@ -523,3 +521,11 @@ fieldset.plainset legend{padding:0}
   .filterrow.open .filterset{display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%}
   .filterrow.open .filterset select{flex:1 1 150px}
 }
+
+/* ---- Org settings tabs ---- */
+.orgtabs{display:flex;gap:2px;padding:0 18px;border-bottom:1px solid var(--border);overflow-x:auto;flex:none}
+.orgtab{border:0;background:transparent;color:var(--muted);font-weight:600;font-size:13px;padding:10px 12px;border-bottom:2px solid transparent;margin-bottom:-1px;white-space:nowrap;min-height:40px}
+.orgtab:hover{color:var(--fg)}
+.orgtab.on{color:var(--fg);border-bottom-color:var(--accent)}
+.acct-group button.acct-narrow{display:none}
+@media (max-width:600px){.acct-group button.acct-narrow{display:flex}}

@@ -78,7 +78,9 @@ export default function DialogManager() {
         if (seen.has(d)) return;
         seen.add(d);
         const active = document.activeElement as HTMLElement | null;
-        const prev = active && d.contains(active) ? lastOutside : active;
+        // If focus is already inside the new dialog, or was lost because the previous
+        // dialog was swapped out (e.g. switching Org settings tabs), use the opener.
+        const prev = !active || active === document.body || !active.isConnected || d.contains(active) ? lastOutside : active;
         returnTo.set(d, prev);
         ensureName(d);
         // Wait a frame so React has finished mounting the dialog's fields.
