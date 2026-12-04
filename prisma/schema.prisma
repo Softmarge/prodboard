@@ -569,3 +569,57 @@ model Message {
 
   @@index([threadId])
 }
+
+// ---------------------------------------------------------------------------
+// ProdBoard Ops (platform owner console). These tables sit OUTSIDE tenant
+// scope: no organizationId. An owner runs the platform and belongs to no org.
+// See claude/owner-dashboard-frd.md.
+// ---------------------------------------------------------------------------
+
+// A person who runs ProdBoard. Gated by the OPS_OWNER_EMAILS allowlist AND an
+// existing, TOTP-enrolled record here: the allowlist alone is not enough.
+model PlatformOwner {
+  id               String    @id @default(cuid())
+  email            String    @unique
+  passwordHash     String? // null until first-time setup sets it
+  totpSecretEnc    String? // AES-256-GCM encrypted TOTP secret; null until enrolled
+  totpEnrolledAt   DateTime?
+  totpLastStep     Int? // last accepted TOTP step; reject reuse of a used step
+  lockedUntil      DateTime? // temporary lock after too many failures
+  setupTokenHash   String? // sha-256 of the single-use first-time setup token
+  setupTokenExpiresAt DateTime?
+  lastSignInAt     DateTime?
+  createdAt        DateTime  @default(now())
+
+  recoveryCodes OwnerRecoveryCode[]
+  auditLogs     OpsAuditLog[]
+}
+
+// Single-use backup codes, shown once at enrolment, stored bcrypt-hashed.
+model OwnerRecoveryCode {
+  id        String        @id @default(cuid())
+  ownerId   String
+  owner     PlatformOwner @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  codeHash  String
+  usedAt    DateTime?
+  createdAt DateTime      @default(now())
+
+  @@index([ownerId])
+}
+
+// Append-only audit trail for every Ops action. No update or delete path.
+model OpsAuditLog {
+  id         String         @id @default(cuid())
+  ownerId    String? // null for pre-auth events (e.g. failed sign-in)
+  owner      PlatformOwner? @relation(fields: [ownerId], references: [id], onDelete: SetNull)
+  action     String // e.g. signin_success, view_org, export_audit
+  targetType String? // e.g. org, owner, switch
+  targetId   String?
+  reason     String?
+  country    String?
+  userAgent  String?
+  createdAt  DateTime       @default(now())
+
+  @@index([createdAt])
+  @@index([ownerId])
+}

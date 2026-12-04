@@ -1,0 +1,60 @@
+/* ProdBoard Ops: a self-contained console surface, visually distinct from the
+   tenant app so an owner always knows which surface they are on. */
+.ops {
+  --bg: #0b1220;
+  --panel: #111a2e;
+  --panel-2: #0e1626;
+  --line: #22304d;
+  --text: #e7edf7;
+  --muted: #94a3bb;
+  --accent: #5b9dff;
+  --ok: #34d399;
+  --warn: #f59e0b;
+  --bad: #f87171;
+  min-height: 100vh;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif;
+}
+.ops a { color: var(--accent); text-decoration: none; }
+.ops-top {
+  display: flex; align-items: center; gap: 18px;
+  padding: 12px 20px; border-bottom: 1px solid var(--line);
+  background: var(--panel-2); position: sticky; top: 0; z-index: 10;
+}
+.ops-brand { font-weight: 700; letter-spacing: .3px; }
+.ops-brand span { color: var(--warn); }
+.ops-nav { display: flex; gap: 14px; flex: 1; flex-wrap: wrap; }
+.ops-nav a { color: var(--muted); font-size: 14px; padding: 4px 2px; }
+.ops-nav a.on, .ops-nav a:hover { color: var(--text); }
+.ops-main { max-width: 1040px; margin: 0 auto; padding: 22px 20px 60px; }
+.ops h1 { font-size: 20px; margin: 4px 0 14px; }
+.ops h2 { font-size: 15px; margin: 22px 0 10px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .4px; }
+.ops .muted { color: var(--muted); }
+.ops .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 12px; }
+.ops .tile { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px 16px; }
+.ops .tile .k { font-size: 12px; color: var(--muted); }
+.ops .tile .v { font-size: 26px; font-weight: 700; margin-top: 4px; }
+.ops .tile .d { font-size: 12px; margin-top: 2px; }
+.ops .d.up { color: var(--ok); } .ops .d.down { color: var(--bad); }
+.ops table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.ops th, .ops td { text-align: left; padding: 8px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+.ops th { color: var(--muted); font-weight: 600; cursor: pointer; user-select: none; }
+.ops tr:hover td { background: var(--panel); }
+.ops .pill { font-size: 11px; padding: 1px 8px; border-radius: 999px; border: 1px solid var(--line); }
+.ops .pill.risk { background: #3a1b1b; border-color: #5b2b2b; color: #fca5a5; }
+.ops .pill.del { background: #3a2e14; border-color: #5b4a1e; color: #fcd34d; }
+.ops .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 14px; }
+.ops input, .ops select { background: var(--panel-2); border: 1px solid var(--line); color: var(--text); border-radius: 8px; padding: 9px 11px; font-size: 14px; }
+.ops .btn { background: var(--accent); color: #06122b; border: none; border-radius: 8px; padding: 10px 16px; font-weight: 600; font-size: 14px; cursor: pointer; }
+.ops .btn.ghost { background: transparent; color: var(--text); border: 1px solid var(--line); }
+.ops .btn:disabled { opacity: .5; cursor: default; }
+.ops .err { color: var(--bad); font-size: 13px; margin-top: 8px; }
+.ops .ok { color: var(--ok); }
+.ops .card-narrow { max-width: 420px; margin: 8vh auto 0; }
+.ops .row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.ops .codes { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; font-family: ui-monospace, Menlo, monospace; background: var(--panel-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px; margin: 10px 0; }
+.ops label { display: block; font-size: 13px; color: var(--muted); margin: 10px 0 4px; }
+.ops .wide { width: 100%; }
+.ops .modal-scrim { position: fixed; inset: 0; background: rgba(2,6,16,.6); display: flex; align-items: center; justify-content: center; z-index: 50; }
+.ops .modal { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; width: min(380px, 92vw); }
