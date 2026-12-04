@@ -138,7 +138,7 @@ main{padding:16px;max-width:1600px;margin:0 auto}
 /* board */
 /* All five status buckets share one row and fill the width; each scrolls on its own. */
 .board{display:grid;gap:14px;grid-template-columns:repeat(5,minmax(0,1fr));align-items:start}
-.col{background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius);padding:12px;min-width:0;display:flex;flex-direction:column;max-height:calc(100vh - 232px)}
+.col{background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius);padding:12px;min-width:0;display:flex;flex-direction:column;max-height:max(320px,calc(100dvh - var(--chrome,236px) - 84px))}
 .col>h3{font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;color:var(--fg);flex:none}
 .col>h3 .n{font-family:var(--mono);font-size:12px;color:var(--muted);background:var(--surface);padding:1px 7px;border-radius:999px;border:1px solid var(--border)}
 .cards{display:flex;flex-direction:column;gap:9px;overflow-y:auto;min-height:0;flex:1;padding-right:3px}
@@ -176,7 +176,7 @@ table.sheet th,table.sheet td{text-align:left;padding:9px 12px;border-bottom:1px
 table.sheet th{position:sticky;top:0;background:var(--surface-2);font-size:11px;letter-spacing:.4px;text-transform:uppercase;color:var(--muted);z-index:1}
 table.sheet tr:hover td{background:var(--surface-2)}
 table.sheet td .title{font-weight:600}
-table.sheet .due.late{color:color-mix(in srgb,var(--s-overdue) 80%,var(--fg));font-weight:600}
+table.sheet .due.late{color:color-mix(in srgb,var(--s-overdue) 65%,var(--fg));font-weight:600}
 .rowbtn{cursor:pointer}
 
 /* report */
@@ -479,3 +479,47 @@ tr:has(.cardopen:focus-visible) td{box-shadow:inset 0 2px 0 var(--accent),inset 
 .field.req .flabel::after{content:" *";color:var(--s-overdue)}
 fieldset.plainset{border:0;padding:0;margin-left:0;margin-right:0;min-width:0}
 fieldset.plainset legend{padding:0}
+
+/* ---- responsive header: account menu (Batch B) ---- */
+.brand>*{flex-shrink:0}
+.brand .logo{flex-shrink:1;min-width:0}
+.brand-inline{display:flex;align-items:center;gap:2px}
+.acctmenu{position:relative}
+.acctbtn{display:inline-flex;align-items:center;gap:8px;padding:4px 10px 4px 4px;border-radius:999px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font-weight:600;font-size:13px;min-height:38px;max-width:260px}
+.acctbtn:hover{background:var(--surface-2)}
+.acct-avatar{width:28px;height:28px;border-radius:50%;display:grid;place-items:center;background:var(--accent);color:var(--accent-fg);font-size:13px;font-weight:700;flex:none}
+.acct-name{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.acctbtn .caret{font-size:10px;color:var(--muted)}
+.acctpanel{position:fixed;top:56px;right:16px;z-index:71;width:min(280px,calc(100vw - 24px));max-height:calc(100dvh - 72px);overflow:auto;background:var(--surface);border:1px solid var(--border-strong);border-radius:12px;box-shadow:0 16px 40px rgba(0,0,0,.3);padding:6px}
+.acct-head{display:flex;flex-direction:column;gap:3px;padding:10px 10px 12px;border-bottom:1px solid var(--border)}
+.acct-head .hint{overflow-wrap:anywhere}
+.acct-mode{padding:10px;border-bottom:1px solid var(--border);display:flex;flex-direction:column;gap:4px}
+.acct-mode label{font-size:12px;color:var(--muted);font-weight:500}
+.acct-mode select{padding:7px 9px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface-2)}
+.acct-group{display:flex;flex-direction:column;padding:4px 0;border-bottom:1px solid var(--border)}
+.acct-group:last-of-type{border-bottom:0}
+.acct-group button{display:flex;align-items:center;gap:9px;text-align:left;border:0;background:transparent;color:var(--fg);padding:9px 10px;border-radius:7px;font-size:14px;min-height:40px}
+.acct-group button:hover{background:var(--surface-2)}
+.acct-k{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);padding:6px 10px 2px}
+.acct-signout{color:var(--s-overdue)!important}
+.themebtn svg{display:block}
+@media (max-width:1199px){.brand-inline,.brand-signout,.themebtn{display:none}.acct-role{display:none}}
+@media (max-width:900px){.lastupd{display:none}}
+@media (max-width:600px){.brand{gap:8px;padding:8px 12px}.modepick,.acct-name,.acctbtn .caret{display:none}.acctbtn{padding:4px}.pp-word{display:none}.presencepill{padding:7px 10px}}
+
+/* ---- foldable filters (Batch B) ---- */
+.filterset{display:contents}
+.filtertoggle{display:none}
+@media (max-width:768px){
+  /* Controls scroll away with the page so the board gets the screen; only the brand bar stays. */
+  .app{height:auto;min-height:100dvh;overflow:visible}
+  .appscroll{overflow:visible}
+  .brand{position:sticky;top:0}
+  .controls{z-index:auto}
+  .col{max-height:none}
+  .filtertoggle{display:inline-flex}
+  .filterrow input[type="search"]{flex:1 1 140px}
+  .filterrow:not(.open) .filterset{display:none}
+  .filterrow.open .filterset{display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%}
+  .filterrow.open .filterset select{flex:1 1 150px}
+}

@@ -131,6 +131,8 @@ export default function Dashboard({ me }: { me: Me }) {
   const [taskModal, setTaskModal] = useState<{ open: boolean; editing: Task | null; preProduct?: string | null; preStatus?: StatusKey; ownerCreate?: boolean }>({ open: false, editing: null });
   const [moveConfirm, setMoveConfirm] = useState<{ id: string; ns: StatusKey; title: string; from: StatusKey } | null>(null);
   const [moveBusy, setMoveBusy] = useState(false);
+  const [decomConfirm, setDecomConfirm] = useState<string | null>(null);
+  const [decomBusy, setDecomBusy] = useState(false);
   const [drawerTaskId, setDrawerTaskId] = useState<string | null>(null);
   const [prodCreateOpen, setProdCreateOpen] = useState(false);
   const [prodSettings, setProdSettings] = useState<string | null>(null);
@@ -186,6 +188,24 @@ export default function Dashboard({ me }: { me: Me }) {
     setTick((x) => x + 1);
   }
   const [, setTick] = useState(0);
+  // Which theme is showing, so the toggle can say what it switches to.
+  const [darkNow, setDarkNow] = useState(false);
+  useEffect(() => {
+    const read = () => { const a = document.documentElement.getAttribute("data-theme"); setDarkNow(a ? a === "dark" : matchMedia("(prefers-color-scheme:dark)").matches); };
+    read();
+    const mo = new MutationObserver(read); mo.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
+    return () => mo.disconnect();
+  }, []);
+  const [acctOpen, setAcctOpen] = useState(false);
+  useEffect(() => {
+    const app = document.querySelector<HTMLElement>(".app");
+    const parts = [".stagingbar", ".brand", ".controls"].map((q) => document.querySelector<HTMLElement>(q)).filter(Boolean) as HTMLElement[];
+    if (!app || !parts.length || typeof ResizeObserver === "undefined") return;
+    const set = () => app.style.setProperty("--chrome", `${parts.reduce((h, el) => h + el.offsetHeight, 0)}px`);
+    const ro = new ResizeObserver(set); parts.forEach((el) => ro.observe(el)); set();
+    return () => ro.disconnect();
+  }, []);
+  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const loadAll = useCallback(async () => {
     const d = await api("/api/bootstrap");
@@ -371,6 +391,7 @@ export default function Dashboard({ me }: { me: Me }) {
   const pendingForMe = useMemo(() => scopedTasks.filter((t) => t.pending), [scopedTasks]);
   function pickMode(m: Mode) {
     setChosenMode(m); lsSet("pdt_mode", m);
+    if (m === "owner") setFilters((f) => (f.owner ? { ...f, owner: "" } : f));
     setProductBoardId(null);
     setView(m === "owner" ? "mytasks" : m === "reviewer" ? "myreviews" : "board");
   }
@@ -414,6 +435,8 @@ export default function Dashboard({ me }: { me: Me }) {
       return true;
     });
   }, [scopedTasks, filters, asOf, activity, dispName]);
+
+  const activeFilterCount = (["team", "product", "owner", "sr", "pm", "status"] as const).filter((k) => !!filters[k]).length;
 
   const cmpTasks = useCallback((a: Task, b: Task) => {
     switch (boardSort) {
@@ -509,12 +532,11 @@ export default function Dashboard({ me }: { me: Me }) {
         </Link>
         <div className="spacer" />
         {lastActivity && <div className="lastupd" title={`${eventText(lastActivity)} by ${lastActivity.author}`}><span className="lu-k">Last update</span><span className="lu-v">{relTime(lastActivity.ts)}{lastActivity.author ? ` · ${lastActivity.author}` : ""}</span></div>}
-        <button className="presencepill" onClick={() => setPresenceOpen((o) => !o)} title="Who is online" aria-label="Who is online"><span className="live-dot" />{onlineCount} online</button>
+        <button className="presencepill" onClick={() => setPresenceOpen((o) => !o)} title="Who is online" aria-label={`${onlineCount} online. Show who is online`}><span className="live-dot" />{onlineCount}<span className="pp-word"> online</span></button>
         <button className="bellbtn" onClick={() => { setNotifOpen((o) => !o); }} title="Notifications" aria-label={`Notifications${notifUnread ? `, ${notifUnread} unread` : ""}`}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
           {notifUnread > 0 ? <span className="bellcount">{notifUnread > 9 ? "9+" : notifUnread}</span> : null}
         </button>
-        <div className="whoami"><button className="linklike" style={{ fontWeight: 600, color: "var(--fg)" }} title="Edit your name" onClick={() => setProfileOpen(true)}>{me.name}</button><span className="rolepill">{heldRoleLabels.join(" + ")}</span></div>
         {hats.length > 1 && (
           <label className="modepick" title="Switch which hat you are acting under">
             <span className="modepick-k">Mode:</span>
@@ -523,13 +545,66 @@ export default function Dashboard({ me }: { me: Me }) {
             </select>
           </label>
         )}
-        {(isAdmin || isLead) && <button className="btn ghost sm" onClick={() => setInviteOpen(true)}>Invite</button>}
-        {isAdmin && mode === "pm" && <button className="btn ghost sm" onClick={() => setMembersOpen(true)}>Members</button>}
-        {(isAdmin || isLead) && mode === "pm" && <button className="btn ghost sm" onClick={() => setTeamsOpen(true)}>Teams</button>}
-        {isAdmin && mode === "pm" && <button className="btn ghost sm" onClick={() => setOrgSettingsOpen(true)}>Org settings</button>}
-        {isAdmin && mode === "pm" && <button className="btn ghost sm" onClick={() => setAlertsManageOpen(true)}>Alerts</button>}
-        <button className="iconbtn" title="Toggle light / dark" onClick={toggleTheme} aria-label="Toggle theme">◐</button>
-        <button className="btn ghost sm" onClick={logout}>Sign out</button>
+        {/* Frequent admin actions stay one click away on wide screens; below 1,080 px they live in the account menu. */}
+        <div className="brand-inline">
+          {(isAdmin || isLead) && <button className="btn ghost sm" onClick={() => setInviteOpen(true)}>Invite</button>}
+          {isAdmin && mode === "pm" && <button className="btn ghost sm" onClick={() => setMembersOpen(true)}>Members</button>}
+          {(isAdmin || isLead) && mode === "pm" && <button className="btn ghost sm" onClick={() => setTeamsOpen(true)}>Teams</button>}
+          {isAdmin && mode === "pm" && <button className="btn ghost sm" onClick={() => setOrgSettingsOpen(true)}>Org settings</button>}
+          {isAdmin && mode === "pm" && <button className="btn ghost sm" onClick={() => setAlertsManageOpen(true)}>Alerts</button>}
+        </div>
+        <div className="acctmenu">
+          <button type="button" className="acctbtn" aria-haspopup="true" aria-expanded={acctOpen} aria-controls="acctpanel" onClick={() => setAcctOpen((o) => !o)} title="Account and settings">
+            <span className="acct-avatar" aria-hidden="true">{(me.name || "?").trim().charAt(0).toUpperCase()}</span>
+            <span className="acct-name">{me.name}</span>
+            <span className="rolepill acct-role">{heldRoleLabels.join(" + ")}</span>
+            <span className="caret" aria-hidden="true">▾</span>
+            <span className="sr-only">, account menu</span>
+          </button>
+          {acctOpen && (
+            <>
+              <div className="hlscrim" onClick={() => setAcctOpen(false)} />
+              <div className="acctpanel" id="acctpanel" role="dialog" aria-label="Account and settings">
+                <div className="acct-head"><b>{me.name}</b><span className="hint">{me.email}</span><span className="rolepill" style={{ alignSelf: "flex-start" }}>{heldRoleLabels.join(" + ")}</span></div>
+                {hats.length > 1 && (
+                  <div className="acct-mode">
+                    <label htmlFor="acct-mode-sel">Acting as</label>
+                    <select id="acct-mode-sel" value={mode} onChange={(e) => { pickMode(e.target.value as Mode); setAcctOpen(false); }}>
+                      {hats.map((h) => <option key={h} value={h}>{MODE_LABEL[h]}</option>)}
+                    </select>
+                  </div>
+                )}
+                <div className="acct-group">
+                  <button type="button" autoFocus onClick={() => { setAcctOpen(false); setProfileOpen(true); }}>Your profile</button>
+                  <button type="button" onClick={() => { setAcctOpen(false); setNotifPrefsOpen(true); }}>Email notifications</button>
+                  <button type="button" onClick={() => { toggleTheme(); }}>
+                    {darkNow
+                      ? <><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>Switch to light theme</>
+                      : <><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg>Switch to dark theme</>}
+                  </button>
+                </div>
+                {(isAdmin || isLead) && (
+                  <div className="acct-group">
+                    <div className="acct-k">Workspace</div>
+                    {(isAdmin || isLead) && <button type="button" onClick={() => { setAcctOpen(false); setInviteOpen(true); }}>Invite people</button>}
+                    {isAdmin && mode === "pm" && <button type="button" onClick={() => { setAcctOpen(false); setMembersOpen(true); }}>Members</button>}
+                    {(isAdmin || isLead) && mode === "pm" && <button type="button" onClick={() => { setAcctOpen(false); setTeamsOpen(true); }}>Teams</button>}
+                    {isAdmin && mode === "pm" && <button type="button" onClick={() => { setAcctOpen(false); setOrgSettingsOpen(true); }}>Org settings</button>}
+                    {isAdmin && mode === "pm" && <button type="button" onClick={() => { setAcctOpen(false); setAlertsManageOpen(true); }}>Feature alerts</button>}
+                  </div>
+                )}
+                <div className="acct-group"><button type="button" className="acct-signout" onClick={logout}>Sign out</button></div>
+                <button type="button" className="sr-only" aria-label="Close" onClick={() => setAcctOpen(false)}>Close</button>
+              </div>
+            </>
+          )}
+        </div>
+        <button className="iconbtn themebtn" title={darkNow ? "Switch to light theme" : "Switch to dark theme"} onClick={toggleTheme} aria-label={darkNow ? "Switch to light theme" : "Switch to dark theme"}>
+          {darkNow
+            ? <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true"><circle cx="12" cy="12" r="4" /><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4" /></svg>
+            : <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z" /></svg>}
+        </button>
+        <button className="btn ghost sm brand-signout" onClick={logout}>Sign out</button>
       </header>
 
       <nav className="controls" aria-label="Views and filters">
@@ -569,17 +644,20 @@ export default function Dashboard({ me }: { me: Me }) {
         </div>
 
         {view !== "activity" && view !== "products" && view !== "myproducts" && view !== "feedbacks" && (
-          <div className="filterrow">
+          <div className={`filterrow${filtersOpen ? " open" : ""}`}>
             <input type="search" aria-label="Search tasks" placeholder="Search tasks…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
+            <button type="button" className="btn sm filtertoggle" aria-expanded={filtersOpen} aria-controls="filterset" onClick={() => setFiltersOpen((o) => !o)}>Filters{activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
+            <div className="filterset" id="filterset">
             <select value={filters.team} onChange={(e) => setFilters({ ...filters, team: e.target.value })} aria-label="Team"><option value="">All teams</option>{teamOptions.map((t) => <option key={t} value={t}>{t}</option>)}</select>
             <select value={filters.product} onChange={(e) => setFilters({ ...filters, product: e.target.value })} aria-label="Product"><option value="">{activeGroup ? "All in group" : "All products"}</option>{[...scopedProducts].sort((a, b) => productOption(a).localeCompare(productOption(b))).map((p) => <option key={p.id} value={p.id}>{productOption(p)}</option>)}</select>
-            <select value={filters.owner} onChange={(e) => setFilters({ ...filters, owner: e.target.value })} aria-label="Owner"><option value="">All owners</option>{people.map((o) => <option key={o} value={o}>{o}</option>)}</select>
+            {!ownerActing && <select value={filters.owner} onChange={(e) => setFilters({ ...filters, owner: e.target.value })} aria-label="Owner"><option value="">All owners</option>{people.map((o) => <option key={o} value={o}>{o}</option>)}</select>}
             <select value={filters.sr} onChange={(e) => setFilters({ ...filters, sr: e.target.value })} aria-label="Service request"><option value="">All requests</option>{srList.map((s) => <option key={s} value={s}>{s}</option>)}</select>
             {!pmScoped && <select value={filters.pm} onChange={(e) => setFilters({ ...filters, pm: e.target.value })} aria-label="Manager"><option value="">All managers</option>{pmList.map((p) => <option key={p} value={p}>{p}</option>)}</select>}
             <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })} aria-label="Status"><option value="">All statuses</option><option value="NOT_STARTED">Not started</option><option value="IN_PROGRESS">In progress</option><option value="BLOCKED">Blocked</option><option value="IN_REVIEW">In review</option><option value="COMPLETE">Complete</option><option value="OVERDUE">Overdue</option></select>
-            <button className="btn ghost sm" onClick={() => setFilters(EMPTY_FILTERS)}>Clear</button>
+            <button className="btn ghost sm" onClick={() => setFilters(EMPTY_FILTERS)} disabled={!activeFilterCount}>Clear{activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
             <span className="grow" />
             <div className="tt"><label htmlFor="asof">As of</label><input id="asof" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></div>
+            </div>
             <button className="btn sm" onClick={doExport}>Export CSV</button>
             {isAdmin && <button className="btn sm" onClick={() => setTaskImportOpen(true)}>Import tasks</button>}
             {(canWrite || canOwnerCreate) && <button className="btn primary sm" onClick={() => setTaskModal({ open: true, editing: null, ownerCreate: !canWrite })}>+ Task</button>}
@@ -615,7 +693,7 @@ export default function Dashboard({ me }: { me: Me }) {
         {loading ? <div className="empty"><h3>Loading…</h3></div>
           : productBoardId ? <ProductBoard product={productById[productBoardId]} tasks={tasks.filter((t) => t.productId === productBoardId)} asOf={asOf} activity={activity} pbView={pbView} setPbView={(v) => { setPbView(v); lsSet("pdt_pbview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={productWritable(productById[productBoardId])} canMoveTask={taskWritable} onBack={() => setProductBoardId(null)} onOpenTask={setDrawerTaskId} onAdd={() => setTaskModal({ open: true, editing: null, preProduct: productBoardId })} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
           : view === "board" ? <Board tasks={visible.filter((t) => !t.pending)} allCount={scopedTasks.filter((t) => !t.pending).length} asOf={asOf} activity={activity} boardView={boardView} setBoardView={(v) => { setBoardView(v); lsSet("pdt_bview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={taskWritable} onOpenTask={setDrawerTaskId} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
-          : view === "products" || view === "myproducts" ? <ProductsView products={view === "myproducts" ? myProducts : scopedProducts} tasks={scopedTasks} layout={productLayout} setLayout={(l) => { setProductLayout(l); lsSet("pdt_plo", l); }} sort={productSort} setSort={(s) => { setProductSort(s); lsSet("pdt_psort", s); }} query={productQuery} setQuery={setProductQuery} showDecom={showDecom} setShowDecom={setShowDecom} canWrite={canWrite} canWriteProduct={productWritable} isAdmin={isAdmin} onCreate={() => setProdCreateOpen(true)} onImport={() => setImportOpen(true)} onSettings={setProdSettings} onDetail={setDetailProduct} onAdd={(pid) => setTaskModal({ open: true, editing: null, preProduct: pid })} onDecom={toggleDecom} />
+          : view === "products" || view === "myproducts" ? <ProductsView products={view === "myproducts" ? myProducts : scopedProducts} tasks={scopedTasks} layout={productLayout} setLayout={(l) => { setProductLayout(l); lsSet("pdt_plo", l); }} sort={productSort} setSort={(s) => { setProductSort(s); lsSet("pdt_psort", s); }} query={productQuery} setQuery={setProductQuery} showDecom={showDecom} setShowDecom={setShowDecom} canWrite={canWrite} canWriteProduct={productWritable} isAdmin={isAdmin} onCreate={() => setProdCreateOpen(true)} onImport={() => setImportOpen(true)} onSettings={setProdSettings} onDetail={setDetailProduct} onAdd={(pid) => setTaskModal({ open: true, editing: null, preProduct: pid })} onDecom={requestDecom} />
           : view === "mytasks" ? <MyTasksView tasks={visible.filter((t) => t.ownerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} setTview={(v) => { setMyTaskView(v); lsSet("pdt_mtview", v); }} onOpenTask={setDrawerTaskId} claimableCount={claimable.length} onClaim={() => setClaimOpen(true)} />
           : view === "myreviews" ? <MyReviewsView tasks={visible.filter((t) => t.reviewerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} setTview={(v) => { setMyTaskView(v); lsSet("pdt_mtview", v); }} onOpenTask={setDrawerTaskId} />
           : view === "sheet" ? <Sheet tasks={visible.filter((t) => !t.pending)} asOf={asOf} activity={activity} dispName={dispName} onOpenTask={setDrawerTaskId} />
@@ -660,7 +738,7 @@ export default function Dashboard({ me }: { me: Me }) {
       {prodSettings && productById[prodSettings] && (
         <ProductSettingsModal product={productById[prodSettings]} people={people} isAdmin={isAdmin} onClose={() => setProdSettings(null)}
           onSave={async (body) => { try { await api(`/api/products/${prodSettings}`, { method: "PATCH", body: JSON.stringify(body) }); setProdSettings(null); await reloadProducts(); flash("Product updated"); } catch (e) { flash((e as Error).message); } }}
-          onDecom={async () => { const id = prodSettings; setProdSettings(null); await toggleDecom(id); }} />
+          onDecom={() => { const id = prodSettings; setProdSettings(null); requestDecom(id); }} />
       )}
 
       {profileOpen && <ProfileModal currentName={me.name} onClose={() => setProfileOpen(false)} onSaved={async (msg) => { setProfileOpen(false); flash(msg); await loadAll(); router.refresh(); }} flash={flash} />}
@@ -679,7 +757,17 @@ export default function Dashboard({ me }: { me: Me }) {
           onCancel={() => { if (!moveBusy) setMoveConfirm(null); }}
         />
       )}
-      {inviteOpen && <InviteModal isAdmin={isAdmin} onClose={() => setInviteOpen(false)} flash={flash} />}
+      {decomConfirm && productById[decomConfirm] && (
+        <ConfirmAction
+          title="Decommission this product?"
+          message={<>Decommission <b>{productOption(productById[decomConfirm])}</b>? It will be hidden from the product list and can no longer take new tasks. Its existing tasks stay as they are. You can recommission it later.</>}
+          confirmLabel="Decommission"
+          busy={decomBusy}
+          onConfirm={async () => { const id = decomConfirm; setDecomBusy(true); await toggleDecom(id); setDecomBusy(false); setDecomConfirm(null); }}
+          onCancel={() => { if (!decomBusy) setDecomConfirm(null); }}
+        />
+      )}
+            {inviteOpen && <InviteModal isAdmin={isAdmin} onClose={() => setInviteOpen(false)} flash={flash} />}
 
       {membersOpen && <MembersModal meId={me.id} onClose={() => setMembersOpen(false)} flash={flash} />}
       {teamsOpen && <TeamsModal isAdmin={isAdmin} onClose={() => setTeamsOpen(false)} flash={flash} />}
@@ -705,6 +793,12 @@ export default function Dashboard({ me }: { me: Me }) {
     </HLContext.Provider>
   );
 
+  // Decommissioning asks first; recommissioning is the undo, so it does not.
+  function requestDecom(id: string) {
+    const p = productById[id]; if (!p) return;
+    if (p.decommissioned) { toggleDecom(id); return; }
+    setDecomConfirm(id);
+  }
   async function toggleDecom(id: string) {
     const p = productById[id]; if (!p) return;
     try { await api(`/api/products/${id}`, { method: "PATCH", body: JSON.stringify({ decommissioned: !p.decommissioned }) }); await reloadProducts(); flash(p.decommissioned ? "Product recommissioned" : "Product decommissioned"); }
@@ -732,7 +826,7 @@ function cardMeta(t: Task, dispName: (id: string | null) => string, overdue: boo
       </div>
       <div className="meta">
         <span>Timeline:</span>
-        <span className="tnum" style={overdue ? { color: "var(--s-overdue)", fontWeight: 600 } : undefined}>{timelineText(t)}</span>
+        <span className="tnum" style={overdue ? { color: "color-mix(in srgb, var(--s-overdue) 80%, var(--fg))", fontWeight: 600 } : undefined}>{timelineText(t)}</span>
       </div>
       {t.blocker ? <div className="meta"><span style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</span></div> : null}
     </>
@@ -1101,7 +1195,8 @@ function Tile({ k, v, color }: { k: string; v: number; color?: string }) { retur
 // ---------------- Activity ----------------
 function Feed({ activity, tasks }: { activity: Activity[]; tasks: Task[] }) {
   if (!activity.length) return <div className="empty"><h3>No activity yet</h3><p>Status changes and progress notes appear here as the team updates tasks.</p></div>;
-  const arr = [...activity].sort((a, b) => +new Date(b.ts) - +new Date(a.ts)).slice(0, 150);
+  const FEED_CAP = 150;
+  const arr = [...activity].sort((a, b) => +new Date(b.ts) - +new Date(a.ts)).slice(0, FEED_CAP);
   return (
     <div className="feed">
       {arr.map((a) => { const t = tasks.find((x) => x.id === a.taskId); const title = t?.title || a.taskTitle || "a task"; const col = a.toStatus || "";
@@ -1119,6 +1214,7 @@ function Feed({ activity, tasks }: { activity: Activity[]; tasks: Task[] }) {
             </div>
           </div>
         ); })}
+      {activity.length > FEED_CAP ? <div className="hint" style={{ padding: "12px 4px" }}>Showing the latest {FEED_CAP} of {activity.length} events. Use the Weekly report for a specific period.</div> : null}
     </div>
   );
 }
@@ -1671,7 +1767,7 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
             {task.reviewer ? <><span className="k">Reviewer</span><span className="v">{task.reviewer}{task.reviewerUserId ? <span className="hint"> · linked</span> : <span className="hint"> · not linked</span>}</span></> : null}
             <span className="k">Priority</span><span className="v"><PrBadge t={task} /> Level {priorityOf(task)}</span>
             <span className="k">Start</span><span className="v tnum">{fmtDate(task.startDate)}</span>
-            <span className="k">Due</span><span className="v tnum" style={e.overdue ? { color: "var(--s-overdue)", fontWeight: 600 } : undefined}>{fmtDate(task.dueDate)}</span>
+            <span className="k">Due</span><span className="v tnum" style={e.overdue ? { color: "color-mix(in srgb, var(--s-overdue) 80%, var(--fg))", fontWeight: 600 } : undefined}>{fmtDate(task.dueDate)}</span>
             {task.serviceRequest ? <><span className="k">Request</span><span className="v"><span className="sr">{task.serviceRequest}</span></span></> : null}
             {task.blocker ? <><span className="k">Blocker</span><span className="v" style={{ color: "var(--s-overdue)" }}>{task.blocker}</span></> : null}
             <span className="k">Created by</span><span className="v">{task.createdBy || "-"} <span className="hint">{task.createdAt ? fmtTs(task.createdAt) : ""}</span></span>
