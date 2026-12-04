@@ -69,9 +69,10 @@ export async function POST(req: Request) {
   let targetOrg = null;
   let invitedRole: "PM" | "VIEWER" | "TASK_OWNER" | "REVIEWER" | null = null;
   if (data.inviteToken) {
-    const { resolveInvite, INVITE_USED_MESSAGE } = await import("@/lib/invite");
+    const { resolveInvite, INVITE_USED_MESSAGE, INVITE_CLOSED_MESSAGE } = await import("@/lib/invite");
     const resolved = await resolveInvite(data.inviteToken);
     if (!resolved) return error("This invite link is invalid. Ask your colleague for a fresh one.", 400);
+    if (resolved.closed) return error(INVITE_CLOSED_MESSAGE, 410);
     if (resolved.named && resolved.used) return error(INVITE_USED_MESSAGE, 410);
     targetOrg = { id: resolved.org.id };
     invitedRole = resolved.role;
@@ -79,6 +80,7 @@ export async function POST(req: Request) {
     const orgName = (data.organization || "").trim();
     if (!orgName) return error("Enter an organization name.");
     targetOrg = await prisma.organization.findUnique({ where: { name: orgName } });
+    if (targetOrg && targetOrg.status !== "ACTIVE") return error("This workspace is no longer accepting members.", 410);
   }
   if (targetOrg) {
     const { nameTaken } = await import("@/lib/names");

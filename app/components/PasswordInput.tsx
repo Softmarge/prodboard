@@ -7,12 +7,16 @@ export default function PasswordInput({
   onChange,
   autoComplete = "current-password",
   placeholder,
+  describedBy,
+  invalid,
 }: {
   id: string;
   value: string;
   onChange: (v: string) => void;
   autoComplete?: string;
   placeholder?: string;
+  describedBy?: string; // id of an error or hint element
+  invalid?: boolean;
 }) {
   const [show, setShow] = useState(false);
   return (
@@ -25,6 +29,8 @@ export default function PasswordInput({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         required
+        aria-describedby={describedBy}
+        aria-invalid={invalid || undefined}
       />
       <button
         type="button"

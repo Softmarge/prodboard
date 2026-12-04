@@ -7,8 +7,21 @@ export const runtime = "nodejs";
 
 export const GET = withAuth(async (user) => {
   if (!isAdmin(user)) return error("Only an admin can view org settings.", 403);
-  const org = await prisma.organization.findUnique({ where: { id: user.oid }, select: { allowedDomains: true, emailClassification: true, requestUpdateByEmail: true } });
-  return json({ allowedDomains: org?.allowedDomains ?? [], emailClassification: org?.emailClassification ?? "Internal", requestUpdateByEmail: org?.requestUpdateByEmail ?? false });
+  const org = await prisma.organization.findUnique({ where: { id: user.oid }, select: { name: true, status: true, allowedDomains: true, emailClassification: true, requestUpdateByEmail: true } });
+  // Counts for the Danger zone's delete confirmation.
+  const [members, products, tasks] = await Promise.all([
+    prisma.user.count({ where: { organizationId: user.oid } }),
+    prisma.product.count({ where: { organizationId: user.oid } }),
+    prisma.task.count({ where: { organizationId: user.oid } }),
+  ]);
+  return json({
+    name: org?.name ?? "",
+    status: org?.status ?? "ACTIVE",
+    counts: { members, products, tasks },
+    allowedDomains: org?.allowedDomains ?? [],
+    emailClassification: org?.emailClassification ?? "Internal",
+    requestUpdateByEmail: org?.requestUpdateByEmail ?? false,
+  });
 });
 
 // Either setting can be saved on its own.

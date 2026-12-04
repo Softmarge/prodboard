@@ -6,6 +6,8 @@ import Dashboard from "@/app/components/Dashboard";
 import StagingGate from "@/app/components/StagingGate";
 import LockedOut from "@/app/components/LockedOut";
 import ChangeEmailRequired from "@/app/components/ChangeEmailRequired";
+import OrgPendingDeletion from "@/app/components/OrgPendingDeletion";
+import { orgDeletionStatus, opsEmail } from "@/lib/orgDeletion";
 import { stagingGateOn, stagingUnlockToken, STAGING_COOKIE } from "@/lib/staging";
 
 export const dynamic = "force-dynamic";
@@ -27,9 +29,29 @@ export default async function DashboardPage() {
   }
 
   // A locked account can't use the app.
-  const acct = await prisma.user.findUnique({ where: { id: user.uid }, select: { lockedAt: true, mustChangeEmail: true } });
-  if (acct?.lockedAt) return <LockedOut />;
-  if (acct?.mustChangeEmail) return <ChangeEmailRequired email={user.email} />;
+  const acct = await prisma.user.findUnique({ where: { id: user.uid }, select: { lockedAt: true, mustChangeEmail: true, role: true, organization: { select: { status: true } } } });
+  // The account no longer exists (its organisation was deleted): clear the
+  // stale session cookie and go to sign-in.
+  if (!acct) redirect("/api/auth/logout");
+  if (acct.lockedAt) return <LockedOut />;
+  // The organisation is pending deletion: everyone sees the locked screen.
+  if (acct.organization.status !== "ACTIVE") {
+    const s = await orgDeletionStatus(user.oid);
+    if (s?.scheduledFor) {
+      return (
+        <OrgPendingDeletion
+          orgName={s.orgName}
+          scheduledFor={s.scheduledFor.toISOString()}
+          requestedAt={s.requestedAt ? s.requestedAt.toISOString() : null}
+          requestedByName={s.requestedByName}
+          admins={s.admins}
+          isAdmin={acct.role === "ADMIN"}
+          supportEmail={opsEmail()}
+        />
+      );
+    }
+  }
+  if (acct.mustChangeEmail) return <ChangeEmailRequired email={user.email} />;
 
   const leadRows = await prisma.teamLead.findMany({ where: { userId: user.uid }, select: { teamId: true } });
 

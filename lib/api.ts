@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSession, SessionUser } from "./auth";
+import { getSession, clearSession, SessionUser } from "./auth";
 import { prisma } from "./db";
 import { rateLimit, tooMany, LIMITS } from "./ratelimit";
 
@@ -67,6 +67,22 @@ export function isAdmin(user: SessionUser): boolean {
   return user.role === "ADMIN";
 }
 
+// API paths that still work while the organisation is pending deletion.
+const PENDING_OPEN_ANY = new Set(["/api/org/status"]);
+const PENDING_OPEN_ADMIN = new Set(["/api/admin/org/export", "/api/admin/org/delete/cancel"]);
+
+type AccountState = { lockedAt: Date | null; role: string; orgStatus: string; scheduledFor: Date | null };
+
+// The user's lock, current role and organisation status in a single round trip.
+async function accountState(uid: string): Promise<AccountState | null> {
+  const rows = await prisma.$queryRaw<AccountState[]>`
+    SELECT u."lockedAt" AS "lockedAt", u."role"::text AS "role", o."status" AS "orgStatus", o."deletionScheduledFor" AS "scheduledFor"
+    FROM "User" u JOIN "Organization" o ON o."id" = u."organizationId"
+    WHERE u."id" = ${uid}
+    LIMIT 1`;
+  return rows[0] ?? null;
+}
+
 /** Wrap a route handler with auth; passes the session user through. */
 export function withAuth(
   handler: (user: SessionUser, req: Request, params: Record<string, string>) => Promise<Response> | Response,
@@ -74,11 +90,31 @@ export function withAuth(
   return async (req: Request, context: { params?: Record<string, string> }) => {
     const user = await getSession();
     if (!user) return error("Not signed in", 401);
+    // One query per request for the account and its organisation's status.
+    const acct = await accountState(user.uid);
+    // The account no longer exists (deleted with its organisation): the session
+    // is dead, so clear the cookie rather than carry on with a stale identity.
+    if (!acct) {
+      clearSession();
+      return error("Not signed in", 401);
+    }
     // A locked account is blocked from everything, checked per request so a lock
     // takes effect on the user's very next action. The client's ping poll turns
     // the 403 into the locked screen for an idle tab.
-    const acct = await prisma.user.findUnique({ where: { id: user.uid }, select: { lockedAt: true } });
-    if (acct?.lockedAt) return NextResponse.json({ error: "This account has been locked.", locked: true }, { status: 403 });
+    if (acct.lockedAt) return NextResponse.json({ error: "This account has been locked.", locked: true }, { status: 403 });
+    // An organisation pending deletion is locked for everyone (FR-11). Only the
+    // status endpoint (any member) and export/cancel (admins, by their current
+    // role in the database) stay open. The client turns 423 into the locked screen.
+    if (acct.orgStatus !== "ACTIVE") {
+      const path = new URL(req.url).pathname;
+      const open = PENDING_OPEN_ANY.has(path) || (PENDING_OPEN_ADMIN.has(path) && acct.role === "ADMIN");
+      if (!open) {
+        return NextResponse.json(
+          { error: "This workspace is scheduled for deletion.", pendingDeletion: true, scheduledFor: acct.scheduledFor ? acct.scheduledFor.toISOString() : null },
+          { status: 423 },
+        );
+      }
+    }
     // Safety-net cap on writes per user. Reads (polled often) are left uncounted.
     if (req.method && req.method !== "GET" && req.method !== "HEAD") {
       const rl = await rateLimit("api", user.uid, LIMITS.api);

@@ -36,7 +36,8 @@ async function runDigest(req: Request) {
   const origin = appOrigin();
   const now = Date.now();
   const users = (await prisma.user.findMany({
-    where: { emailDigest: true } as any,
+    // No digests for an organisation that is pending deletion (FR-15).
+    where: { emailDigest: true, organization: { status: "ACTIVE" } } as any,
     select: { id: true, name: true, email: true, emailMuted: true },
   })) as any[];
 

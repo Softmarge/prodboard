@@ -57,15 +57,18 @@ export async function POST(req: Request) {
   let invitedOrg = null;
   let resolvedInvite: Awaited<ReturnType<typeof import("@/lib/invite").resolveInvite>> = null;
   if (pending.inviteToken) {
-    const { resolveInvite, INVITE_USED_MESSAGE } = await import("@/lib/invite");
+    const { resolveInvite, INVITE_USED_MESSAGE, INVITE_CLOSED_MESSAGE } = await import("@/lib/invite");
     resolvedInvite = await resolveInvite(pending.inviteToken);
     if (!resolvedInvite) return error("The invite link is no longer valid. Ask your colleague for a fresh one.", 400);
+    if (resolvedInvite.closed) return error(INVITE_CLOSED_MESSAGE, 410);
     if (resolvedInvite.named && resolvedInvite.used) return error(INVITE_USED_MESSAGE, 410);
     invitedOrg = await prisma.organization.findUnique({ where: { id: resolvedInvite.org.id } });
     if (!invitedOrg) return error("The invite link is no longer valid. Ask your colleague for a fresh one.", 400);
   }
   const orgName = (pending.organization || "").trim();
   const existingOrg = invitedOrg ?? (orgName ? await prisma.organization.findUnique({ where: { name: orgName } }) : null);
+  // A workspace pending deletion takes no new members (FR-14).
+  if (existingOrg && existingOrg.status !== "ACTIVE") return error("This workspace is no longer accepting members.", 410);
 
   // Final display-name uniqueness check (an org existing here means a race is possible).
   if (existingOrg) {

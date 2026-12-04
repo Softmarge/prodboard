@@ -60,6 +60,30 @@ prisma/           schema.prisma + seed.ts
 middleware.ts     route protection
 ```
 
+## Deleting an organisation
+
+Admins can export or delete their whole workspace from **Org settings → Danger zone** (FRD: Delete Organisation). A request needs the organisation name, the admin's password and a 6-digit emailed code. The workspace then locks for everyone (API answers `423`), every member is emailed, and any admin can cancel for 14 days. After that a daily job deletes everything and records the result in the deletion register (`OrgDeletionRecord`, `OrgExportRecord`, kept 6 years, no member data beyond a name and an email hash).
+
+Setup, once per environment:
+
+1. Set `CRON_SECRET` in Vercel (Production and Preview, different values).
+2. In cron-job.org (free), add a daily job at **02:00 Africa/Lagos** calling `GET https://prodboard.app/api/cron/org-deletions?key=<CRON_SECRET>`. The same secret also unlocks `/api/cron/digest`.
+3. Optional: `OPS_ALERT_EMAIL` (defaults to crestledge@gmail.com) for failure alerts.
+
+Operator script, for email requests and end-of-pilot deletions (same code paths as the app; writes the register with source `OPERATOR`). Always name the database explicitly:
+
+```bash
+DATABASE_URL="<url>" npm run org:admin -- status <orgId>
+DATABASE_URL="<url>" npm run org:admin -- export <orgId> --out export.json --by "Name" --by-email you@crestledge
+DATABASE_URL="<url>" npm run org:admin -- request <orgId> --by "Signatory" --by-email them@org --reason "..."
+DATABASE_URL="<url>" npm run org:admin -- cancel <orgId> --by "Name"
+DATABASE_URL="<url>" npm run org:admin -- delete-now <orgId> --by "Signatory" --by-email them@org --instruction "<ref to written instruction>" --confirm-name "<exact org name>"
+```
+
+While staging is a copy of production data, run the same deletion against staging after each production deletion (FR-26).
+
+Integration test (local throwaway database only): see the header of `tests/integration/org-deletion.test.mjs`.
+
 ## Roadmap (not yet built)
 
 - Real email notifications and reminders (needs a mail service)

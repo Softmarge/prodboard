@@ -38,10 +38,13 @@ export function requestState(r: { respondedAt: Date | null; supersededAt: Date |
 // Find a request by the raw token from the link. Null when unknown.
 export async function findByToken(token: string) {
   if (!token || token.length < 20 || token.length > 100) return null;
-  return prisma.updateRequest.findUnique({
+  const r = await prisma.updateRequest.findUnique({
     where: { tokenHash: hashToken(token) },
-    include: { task: true },
+    include: { task: true, organization: { select: { status: true } } },
   });
+  // A workspace pending deletion is locked: its emailed links stop working.
+  if (!r || r.organization.status !== "ACTIVE") return null;
+  return r;
 }
 
 // Where the owner stands with ProdBoard after answering:

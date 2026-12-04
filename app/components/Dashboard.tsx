@@ -3,6 +3,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import BrandLogo from "./BrandLogo";
+import { DangerZone } from "./DeleteOrganisation";
 import {
   Activity,
   BSORTS,
@@ -58,6 +59,9 @@ const REAL: StatusKey[] = ["NOT_STARTED", "IN_PROGRESS", "BLOCKED", "IN_REVIEW",
 
 async function api(path: string, opts?: RequestInit) {
   const res = await fetch(path, { headers: { "Content-Type": "application/json" }, ...opts });
+  // 423: the organisation is now pending deletion. Reload so the server
+  // renders the locked-workspace screen.
+  if (res.status === 423) { window.location.reload(); throw new Error("This workspace is scheduled for deletion."); }
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || "Request failed");
   return data;
@@ -285,12 +289,16 @@ export default function Dashboard({ me }: { me: Me }) {
     return () => { live = false; clearInterval(b); clearInterval(r); };
   }, []);
   // Lock detection: if this account gets locked, an authenticated ping returns
-  // 403 { locked }; reload so the server renders the locked screen.
+  // 403 { locked }; reload so the server renders the locked screen. The same
+  // poll picks up an organisation pending deletion (423).
   useEffect(() => {
     const check = async () => {
       try {
         const r = await fetch("/api/me/ping", { cache: "no-store" });
         if (r.status === 403) { const d = await r.json().catch(() => ({})); if (d && d.locked) window.location.reload(); }
+        // 423: organisation pending deletion. 401: account gone. Either way the
+        // server-rendered page shows the right screen.
+        if (r.status === 423 || r.status === 401) window.location.reload();
       } catch {}
     };
     const t = setInterval(check, 15000);
@@ -3017,6 +3025,8 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
   const [savingClass, setSavingClass] = useState(false);
   const [byEmail, setByEmail] = useState(false);
   const [savingByEmail, setSavingByEmail] = useState(false);
+  const [orgName, setOrgName] = useState("");
+  const [orgCounts, setOrgCounts] = useState<{ members: number; products: number; tasks: number } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -3027,6 +3037,8 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
       setClassification(o.emailClassification || "Internal");
       setSavedClassification(o.emailClassification || "Internal");
       setByEmail(!!o.requestUpdateByEmail);
+      setOrgName(o.name || "");
+      setOrgCounts(o.counts || null);
     } catch (e) { flash((e as Error).message); } finally { setLoading(false); }
   }, [flash]);
   useEffect(() => { load(); }, [load]);
@@ -3198,6 +3210,9 @@ function OrgSettingsModal({ meId, onClose, flash }: { meId: string; onClose: () 
               ))}
             </div>
           )}
+
+          {/* Danger zone: export and delete the organisation. Always last. */}
+          <DangerZone orgName={orgName} counts={orgCounts} loading={loading} flash={flash} />
         </div>
       </div>
     </>

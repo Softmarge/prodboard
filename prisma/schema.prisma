@@ -37,6 +37,14 @@ model Organization {
   inviteToken String?  @unique // shareable token; anyone with the link joins this org
   createdAt   DateTime @default(now())
 
+  // Delete organisation (FRD). ACTIVE | PENDING_DELETION. While pending, the
+  // workspace is locked for everyone and erased at deletionScheduledFor.
+  status                String    @default("ACTIVE")
+  deletionRequestedAt   DateTime?
+  deletionScheduledFor  DateTime?
+  deletionRequestedById String?
+  pendingDeletion       PendingOrgDeletion?
+
   updateRequests UpdateRequest[]
   ownerContacts  OwnerContact[]
 
@@ -49,6 +57,68 @@ model Organization {
   featureAlerts FeatureAlert[]
   teamList Team[]
   threads  Thread[]
+
+  @@index([status, deletionScheduledFor])
+}
+
+// Short-lived emailed code for an organisation delete request (mirrors
+// PendingEmailChange). One per organisation: a newer request replaces the older
+// code, so the first admin's code stops working.
+model PendingOrgDeletion {
+  id             String       @id @default(cuid())
+  organizationId String       @unique
+  organization   Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  userId         String
+  codeHash       String
+  attempts       Int          @default(0)
+  expiresAt      DateTime
+  createdAt      DateTime     @default(now())
+}
+
+// The deletion register. Kept 6 years. Deliberately NO relation to
+// Organization, so it survives the deletion it records. Holds no member data
+// beyond the requester's name, role and a SHA-256 of their email.
+model OrgDeletionRecord {
+  id                   String    @id @default(cuid())
+  organizationId       String
+  organizationName     String
+  source               String // IN_APP | OPERATOR
+  requestedByName      String
+  requestedByRole      String
+  requestedByEmailHash String // sha-256 of the lowercased email
+  reason               String?
+  operatorInstruction  String? // reference to the organisation's written instruction (immediate deletion only)
+  requestedAt          DateTime
+  scheduledFor         DateTime
+  cancelledAt          DateTime?
+  cancelledByName      String?
+  completedAt          DateTime?
+  rowsDeleted          Json? // per-table counts
+  verifiedClean        Boolean?
+  confirmationSentAt   DateTime?
+  confirmationFailed   Boolean   @default(false)
+  failureCount         Int       @default(0)
+  lastFailureAt        DateTime?
+  exportsTaken         Int       @default(0)
+  createdAt            DateTime  @default(now())
+
+  @@index([organizationId])
+  @@index([createdAt])
+}
+
+// Every workspace export, whether or not a deletion follows (FR-03). Part of
+// the deletion register: no relation to Organization, kept 6 years.
+model OrgExportRecord {
+  id               String   @id @default(cuid())
+  organizationId   String
+  organizationName String
+  byName           String
+  byEmailHash      String // sha-256 of the lowercased email
+  source           String // IN_APP | OPERATOR
+  createdAt        DateTime @default(now())
+
+  @@index([organizationId])
+  @@index([createdAt])
 }
 
 // A targeted, dismissible in-app announcement for rolling out a feature to the

@@ -18,6 +18,7 @@ export type ResolvedInvite = {
   teamName: string | null; // that team's name, for display on the signup page
   named: boolean; // a name was prefilled; named links are single-use
   used: boolean; // already consumed (only meaningful for named links)
+  closed: boolean; // the organisation is pending deletion and takes no new members
 };
 
 // Resolve an invite token to its organization plus whatever the creator pinned.
@@ -47,10 +48,11 @@ export async function resolveInvite(token: string): Promise<ResolvedInvite | nul
       teamName: link.team?.name || null,
       named: !!(firstName || surname),
       used: !!link.usedAt,
+      closed: link.organization.status !== "ACTIVE",
     };
   }
   const org = await prisma.organization.findUnique({ where: { inviteToken: token } });
-  if (org) return { linkId: null, org: { id: org.id, name: org.name }, role: null, firstName: null, surname: null, linkName: null, teamId: null, teamName: null, named: false, used: false };
+  if (org) return { linkId: null, org: { id: org.id, name: org.name }, role: null, firstName: null, surname: null, linkName: null, teamId: null, teamName: null, named: false, used: false, closed: org.status !== "ACTIVE" };
   return null;
 }
 
@@ -58,6 +60,8 @@ export async function resolveInvite(token: string): Promise<ResolvedInvite | nul
 export async function markInviteUsed(linkId: string) {
   await prisma.inviteLink.update({ where: { id: linkId }, data: { usedAt: new Date() } }).catch(() => {});
 }
+
+export const INVITE_CLOSED_MESSAGE = "This workspace is no longer accepting members.";
 
 export const INVITE_USED_MESSAGE = "This invite link has already been used. Ask your colleague for a fresh one.";
 
