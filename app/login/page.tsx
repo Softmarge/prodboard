@@ -58,7 +58,7 @@ export default function LoginPage() {
               <Link href="/forgot" className="hint" style={{ color: "var(--accent)" }}>Forgot password?</Link>
             </div>
           </div>
-          {err && <div className="err">{err}</div>}
+          {err && <div className="err" role="alert">{err}</div>}
           <button className="btn primary" type="submit" disabled={busy} style={{ width: "100%", marginTop: 6 }}>
             {busy ? "Signing in…" : "Sign in"}
           </button>
