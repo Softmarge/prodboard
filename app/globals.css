@@ -444,7 +444,7 @@ td .hldot{margin:0 auto}
 
 /* Delete organisation: Danger zone, delete modal, pending banner */
 .dangerzone{margin-top:22px;border:1px solid #dc2626;border-radius:var(--radius-sm);padding:12px 14px}
-.dangerzone h3{font-size:14px;color:#dc2626;margin:0 0 8px}
+.dangerzone h3{font-size:14px;color:var(--s-overdue);margin:0 0 8px}
 .dangerrow{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;padding:10px 0;border-top:1px solid var(--border)}
 .dangerrow:first-of-type{border-top:0}
 .dangerrow .hint{margin-top:2px}
