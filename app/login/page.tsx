@@ -64,7 +64,9 @@ export default function LoginPage() {
           </button>
         </form>
         <div className="foot">
-          New here? <Link href="/signup">Create an account</Link>
+          {process.env.NEXT_PUBLIC_SIGNUP_OPEN === "true"
+            ? <>New here? <Link href="/signup">Create an account</Link></>
+            : <>New here? ProdBoard is invite-only. Open the invite link your admin sent you to create your account.</>}
         </div>
       </div>
     </div>

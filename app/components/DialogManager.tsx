@@ -63,6 +63,13 @@ export default function DialogManager() {
   useEffect(() => {
     const seen = new Set<HTMLElement>();
     const returnTo = new Map<HTMLElement, HTMLElement | null>();
+    // The last control focused outside any dialog: the opener, even when the
+    // dialog moved focus into itself (autoFocus) before we saw it open.
+    let lastOutside: HTMLElement | null = null;
+    const onFocusIn = (e: FocusEvent) => {
+      const t = e.target as HTMLElement | null;
+      if (t && t !== document.body && !t.closest(DIALOG_SEL)) lastOutside = t;
+    };
 
     const sync = () => {
       const now = openDialogs();
@@ -70,7 +77,10 @@ export default function DialogManager() {
       now.forEach((d) => {
         if (seen.has(d)) return;
         seen.add(d);
-        const prev = document.activeElement as HTMLElement | null;
+        const active = document.activeElement as HTMLElement | null;
+        // If focus is already inside the new dialog, or was lost because the previous
+        // dialog was swapped out (e.g. switching Org settings tabs), use the opener.
+        const prev = !active || active === document.body || !active.isConnected || d.contains(active) ? lastOutside : active;
         returnTo.set(d, prev);
         ensureName(d);
         // Wait a frame so React has finished mounting the dialog's fields.
@@ -124,8 +134,9 @@ export default function DialogManager() {
     const mo = new MutationObserver(sync);
     mo.observe(document.body, { childList: true, subtree: true });
     document.addEventListener("keydown", onKey);
+    document.addEventListener("focusin", onFocusIn);
     sync();
-    return () => { mo.disconnect(); document.removeEventListener("keydown", onKey); };
+    return () => { mo.disconnect(); document.removeEventListener("keydown", onKey); document.removeEventListener("focusin", onFocusIn); };
   }, []);
   return null;
 }
