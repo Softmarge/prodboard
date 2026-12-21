@@ -9,10 +9,9 @@ import {
   Activity,
   BSORTS,
   EDIT_STATUSES,
-  EffKey,
+  Effective,
   Group,
   Member,
-  ORDER,
   PTYPES,
   Product,
   Role,
@@ -26,12 +25,15 @@ import {
   fmtTs,
   isoToYMD,
   lastUpdateFor,
+  matchesStatus,
+  overdueAt,
   priorityOf,
   productDisplay,
   productOption,
   relTime,
   roleLabel,
   statusMeta,
+  statusRank,
   todayYMD,
 } from "./helpers";
 
@@ -75,6 +77,10 @@ function lsSet(key: string, v: string) { try { localStorage.setItem(key, v); } c
 function Chip({ status }: { status: string }) {
   const s = statusMeta(status);
   return <span className={`chip ${s.cls}`}><span className="dot" />{s.label}</span>;
+}
+// The real status, plus a separate Overdue tag when the task is late.
+function StatusChips({ e }: { e: Effective }) {
+  return <span className="chips"><Chip status={e.status} />{e.overdue ? <Chip status="OVERDUE" /> : null}</span>;
 }
 function PrBadge({ t }: { t: Task }) {
   const p = priorityOf(t);
@@ -426,7 +432,7 @@ export default function Dashboard({ me }: { me: Me }) {
       if (filters.owner && t.owner !== filters.owner) return false;
       if (filters.sr && (t.serviceRequest || "") !== filters.sr) return false;
       if (filters.pm) { const p = t.productId ? productById[t.productId] : null; if ((p?.pm || "") !== filters.pm) return false; }
-      if (filters.status) { const e = effectiveStatus(t, asOf || null, activity); if (e.status !== filters.status) return false; }
+      if (filters.status && !matchesStatus(effectiveStatus(t, asOf || null, activity), filters.status)) return false;
       if (filters.q) {
         const h = `${t.title} ${t.owner} ${dispName(t.productId)} ${t.serviceRequest || ""} ${t.blocker || ""}`.toLowerCase();
         if (!h.includes(filters.q.toLowerCase())) return false;
@@ -440,7 +446,7 @@ export default function Dashboard({ me }: { me: Me }) {
   const cmpTasks = useCallback((a: Task, b: Task) => {
     switch (boardSort) {
       case "due": return (a.dueDate || "9999").localeCompare(b.dueDate || "9999");
-      case "status": { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); return ORDER.indexOf(ea.status) - ORDER.indexOf(eb.status) || (a.dueDate || "").localeCompare(b.dueDate || ""); }
+      case "status": { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); return statusRank(ea) - statusRank(eb) || (a.dueDate || "").localeCompare(b.dueDate || ""); }
       case "owner": return (a.owner || "").localeCompare(b.owner || "");
       case "product": return dispName(a.productId).localeCompare(dispName(b.productId));
       case "updated": return (b.updatedAt || "").localeCompare(a.updatedAt || "");
@@ -500,10 +506,10 @@ export default function Dashboard({ me }: { me: Me }) {
     if (asOf) header.push([`VIEW FROM ${fmtDate(asOf + "T12:00:00")} (close of business). Historical, not live`]);
     header.push(["Exported", new Date().toLocaleString(), asOf ? `As of ${asOf}` : "Live"]);
     header.push([]);
-    const rows: unknown[][] = [["Task", "Context", "Product", "Task Owner", "Start date", "Due date", "Status", "Latest update", "Priority", "Team", "Service request", "Blocker", "Created by"]];
+    const rows: unknown[][] = [["Task", "Context", "Product", "Task Owner", "Start date", "Due date", "Status", "Latest update", "Priority", "Team", "Service request", "Blocker", "Created by", "Overdue"]];
     visible.slice().sort(cmpTasks).forEach((t) => {
       const e = effectiveStatus(t, asOf || null, activity); const lu = lastUpdateFor(t.id, activity);
-      rows.push([t.title, t.context || "", dispName(t.productId), t.owner, isoToYMD(t.startDate), isoToYMD(t.dueDate), statusMeta(e.status).label, lu ? fmtTs(lu.ts) : "", `Level ${priorityOf(t)}`, t.team, t.serviceRequest || "", t.blocker || "", t.createdBy || ""]);
+      rows.push([t.title, t.context || "", dispName(t.productId), t.owner, isoToYMD(t.startDate), isoToYMD(t.dueDate), statusMeta(e.status).label, lu ? fmtTs(lu.ts) : "", `Level ${priorityOf(t)}`, t.team, t.serviceRequest || "", t.blocker || "", t.createdBy || "", e.overdue ? "Overdue" : ""]);
     });
     downloadCSV(`prodboard${asOf ? "-asof-" + asOf : ""}.csv`, [...header, ...rows]);
   }
@@ -879,7 +885,8 @@ function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, canWrite, canM
   const [over, setOver] = useState<string | null>(null);
   const drag = useRef<string | null>(null);
   const groups: Record<string, Task[]> = {}; REAL.forEach((s) => (groups[s] = []));
-  tasks.forEach((t) => { (groups[t.status] = groups[t.status] || []).push(t); });
+  // Columns follow the status on the day shown, so an "As of" board is true to that date.
+  tasks.forEach((t) => { const s = effectiveStatus(t, asOf || null, activity).status; (groups[s] = groups[s] || []).push(t); });
   const canDrag = canWrite && !asOf;
   return (
     <div className="board">
@@ -897,7 +904,7 @@ function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, canWrite, canM
                 const c = hl.color(t.id);
                 return (
                   <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}`} draggable={canDrag && (!canMoveTask || canMoveTask(t))}
-                    style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${e.overdue ? "--s-overdue" : statusMeta(t.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }}
+                    style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${e.overdue ? "--s-overdue" : statusMeta(e.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }}
                     onDragStart={(ev) => { drag.current = t.id; try { ev.dataTransfer.setData("text/plain", t.id); ev.dataTransfer.effectAllowed = "move"; } catch {} }}
                     onDragEnd={() => { drag.current = null; }}
                     onClick={() => onOpenTask(t.id)}>
@@ -938,7 +945,7 @@ function GridBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { 
       {arr.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const c = hl.color(t.id); return (
         <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
           <div className="tt-row"><button type="button" className="title cardopen">{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
-          <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}><Chip status={e.status} />{t.pending ? <span className="awaitpill">Pending</span> : null}</div>
+          <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}><StatusChips e={e} />{t.pending ? <span className="awaitpill">Pending</span> : null}</div>
           {cardMeta(t, dispName, e.overdue)}
         </div>
       ); })}
@@ -960,7 +967,7 @@ function ListBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { 
               <td><PrBadge t={t} /></td>
               <td><div className="title"><button type="button" className="cardopen">{t.title}</button>{t.pending ? <span className="awaitpill" style={{ marginLeft: 6 }}>Pending</span> : null}</div>{t.blocker ? <div className="hint" style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</div> : null}</td>
               <td>{dispName(t.productId)}</td><td>{t.owner || "-"}</td><td>{t.team}</td>
-              <td><Chip status={e.status} /></td>
+              <td><StatusChips e={e} /></td>
               <td className={`tnum due ${e.overdue ? "late" : ""}`}>{timelineText(t)}</td>
               <td>{t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : <span className="hint">-</span>}</td>
               <td className="hint tnum">{lu ? relTime(lu.ts) : "-"}</td>
@@ -1018,7 +1025,7 @@ function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; a
 function Sheet({ tasks, asOf, activity, dispName, onOpenTask }: { tasks: Task[]; asOf: string; activity: Activity[]; dispName: (id: string | null) => string; onOpenTask: (id: string) => void; }) {
   const hl = useHl();
   if (!tasks.length) return <div className="empty"><h3>No tasks to show</h3></div>;
-  const sorted = [...tasks].sort((a, b) => { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); const i = ORDER.indexOf(ea.status) - ORDER.indexOf(eb.status); return i || (a.dueDate || "").localeCompare(b.dueDate || ""); });
+  const sorted = [...tasks].sort((a, b) => { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); const i = statusRank(ea) - statusRank(eb); return i || (a.dueDate || "").localeCompare(b.dueDate || ""); });
   return (
     <div className="sheetwrap">
       <table className="sheet">
@@ -1029,7 +1036,7 @@ function Sheet({ tasks, asOf, activity, dispName, onOpenTask }: { tasks: Task[];
               <td><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></td>
               <td><div className="title"><button type="button" className="cardopen">{t.title}</button></div>{t.blocker ? <div className="hint" style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</div> : null}</td>
               <td>{dispName(t.productId)}</td><td>{t.team}</td><td>{t.owner || "-"}</td>
-              <td><Chip status={e.status} /></td>
+              <td><StatusChips e={e} /></td>
               <td className={`tnum due ${e.overdue ? "late" : ""}`}>{timelineText(t)}</td>
               <td>{t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : <span className="hint">-</span>}</td>
               <td className="hint tnum">{lu ? relTime(lu.ts) : "-"}</td>
@@ -1142,7 +1149,7 @@ function Report({ tasks, activity, dispName, range, setRange, eventText }: { tas
   const completed = new Set(moved.filter((a) => (a.type === "status" || a.type === "created") && a.toStatus === "COMPLETE").map((a) => a.taskId)).size;
   const createdN = moved.filter((a) => a.type === "created").length;
   const touched = new Set(moved.map((a) => a.taskId));
-  const overdueEnd = tasks.filter((t) => t.status !== "COMPLETE" && isoToYMD(t.dueDate) && isoToYMD(t.dueDate) < range.to).length;
+  const overdueEnd = overdueAt(tasks, range.to, activity);
   const byEntity: Record<string, Record<string, Activity[]>> = {};
   moved.forEach((a) => { const t = tasks.find((x) => x.id === a.taskId); const sr = t?.serviceRequest || "General / no request"; const prod = dispName(t?.productId ?? null); byEntity[sr] = byEntity[sr] || {}; byEntity[sr][prod] = byEntity[sr][prod] || []; byEntity[sr][prod].push(a); });
   return (
@@ -1301,7 +1308,7 @@ function ProductsView(props: { products: Product[]; tasks: Task[]; layout: "card
 
 function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOpenTask, onBoard, onAdd, onSettings }: { product: Product; tasks: Task[]; activity: Activity[]; asOf: string; canWrite: boolean; onClose: () => void; onOpenTask: (id: string) => void; onBoard: () => void; onAdd: () => void; onSettings: () => void; }) {
   const hl = useHl();
-  const list = [...tasks].sort((a, b) => { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); return ORDER.indexOf(ea.status) - ORDER.indexOf(eb.status) || (a.dueDate || "").localeCompare(b.dueDate || ""); });
+  const list = [...tasks].sort((a, b) => { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); return statusRank(ea) - statusRank(eb) || (a.dueDate || "").localeCompare(b.dueDate || ""); });
   return (
     <>
       <div className="scrim" onClick={onClose} />
@@ -1325,7 +1332,7 @@ function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOp
             <div className="pdlist">
               {list.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const c = hl.color(t.id); return (
                 <button key={t.id} className={`pdtask${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
-                  <div className="pdtask-top"><span className="title">{t.title}</span><span className="tt-actions"><Chip status={e.status} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+                  <div className="pdtask-top"><span className="title">{t.title}</span><span className="tt-actions"><StatusChips e={e} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
                   {t.context ? <div className="ctxpreview">{t.context}</div> : null}
                   <div className="meta"><span className="who">{t.owner || "-"}</span><span>{t.team}</span><span className="tnum"><span>Timeline:</span> {timelineText(t)}</span>{t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : null}</div>
                 </button>
@@ -1736,7 +1743,7 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
       <div className="drawer open" role="dialog" aria-modal="true">
         <div className="dhead"><h2>{task.title}</h2><button className="iconbtn" onClick={requestClose} aria-label="Close">✕</button></div>
         <div className="dbody">
-          <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}><Chip status={e.status} />{task.pending ? <span className="awaitpill">Pending approval</span> : null}{awaiting ? <span className="awaitpill">Awaiting confirmation{task.ownerDoneBy ? ` · ${task.ownerDoneBy}` : ""}</span> : null}{asOf ? <span className="hint">as of {fmtDate(asOf + "T12:00:00")}</span> : null}</div>
+          <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}><StatusChips e={e} />{task.pending ? <span className="awaitpill">Pending approval</span> : null}{awaiting ? <span className="awaitpill">Awaiting confirmation{task.ownerDoneBy ? ` · ${task.ownerDoneBy}` : ""}</span> : null}{asOf ? <span className="hint">as of {fmtDate(asOf + "T12:00:00")}</span> : null}</div>
           {canWrite && task.pending && (
             <div className="confirmbox-inline">
               <div style={{ fontWeight: 600, marginBottom: 2 }}>New task awaiting your approval</div>

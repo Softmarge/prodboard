@@ -165,6 +165,7 @@ main{padding:16px;max-width:1600px;margin:0 auto}
 /* status chip */
 /* Text mixes the status hue toward the page foreground so every chip reaches 4.5:1 in both themes; the dot keeps the pure hue. */
 .chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap;color:color-mix(in srgb,var(--c) 55%,var(--fg));background:color-mix(in srgb,var(--c) 13%,transparent);border:1px solid color-mix(in srgb,var(--c) 35%,transparent)}
+.chips{display:inline-flex;flex-wrap:wrap;gap:4px 6px;align-items:center}
 .chip .dot{width:6px;height:6px;border-radius:50%;background:var(--c)}
 .chip.ns{--c:var(--s-notstarted)} .chip.ip{--c:var(--s-progress)} .chip.rv{--c:var(--s-review)}
 .chip.cp{--c:var(--s-complete)} .chip.ov{--c:var(--s-overdue)} .chip.bl{--c:var(--s-blocked)}

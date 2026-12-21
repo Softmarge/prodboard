@@ -129,16 +129,20 @@ export function statusMeta(key: string) {
   return STATUS[key] || STATUS.NOT_STARTED;
 }
 
-export function effectiveStatus(
-  t: Task,
-  asOf: string | null,
-  activity: Activity[],
-): { status: EffKey; overdue: boolean } {
-  if (!asOf) {
-    const due = isoToYMD(t.dueDate);
-    const over = t.status !== "COMPLETE" && t.status !== "BLOCKED" && !!due && due < todayYMD();
-    return { status: over ? "OVERDUE" : t.status, overdue: over };
-  }
+// The one overdue rule: due before the reference day and not complete. A blocked
+// task can be late too. Every view, the filters, the CSV export and the weekly
+// report use this, so their totals agree.
+export function isOverdue(status: StatusKey, dueYMD: string, refYMD: string): boolean {
+  return status !== "COMPLETE" && !!dueYMD && dueYMD < refYMD;
+}
+
+export type Effective = { status: StatusKey; overdue: boolean };
+
+// A task's real status, and separately whether it is late, either now or as of
+// close of business on a past day. Overdue never replaces the status.
+export function effectiveStatus(t: Task, asOf: string | null, activity: Activity[]): Effective {
+  const due = isoToYMD(t.dueDate);
+  if (!asOf) return { status: t.status, overdue: isOverdue(t.status, due, todayYMD()) };
   // reconstruct status as of close of business on asOf
   const cutoff = new Date(asOf + "T23:59:59.999").getTime();
   let best: Activity | null = null;
@@ -152,10 +156,26 @@ export function effectiveStatus(
       best = a;
     }
   }
-  const base = (best?.toStatus as StatusKey) || t.status;
-  const due = isoToYMD(t.dueDate);
-  const over = base !== "COMPLETE" && base !== "BLOCKED" && !!due && due < asOf;
-  return { status: over ? "OVERDUE" : base, overdue: over };
+  const status = (best?.toStatus as StatusKey) || t.status;
+  return { status, overdue: isOverdue(status, due, asOf) };
+}
+
+// Status filter: Overdue matches any late task; every other option matches the
+// real status, so a late blocked task is found under both Blocked and Overdue.
+export function matchesStatus(e: Effective, filter: string): boolean {
+  if (!filter) return true;
+  return filter === "OVERDUE" ? e.overdue : e.status === filter;
+}
+
+// Sort position by status: late tasks first, then the usual status order.
+export function statusRank(e: Effective): number {
+  return ORDER.indexOf(e.overdue ? "OVERDUE" : e.status);
+}
+
+// Tasks overdue at the end of a report period, judged by their status on that day.
+export function overdueAt(tasks: Task[], ymd: string, activity: Activity[]): number {
+  const asOf = ymd === todayYMD() ? null : ymd;
+  return tasks.filter((t) => (!asOf || existsAsOf(t, asOf)) && effectiveStatus(t, asOf, activity).overdue).length;
 }
 
 export function existsAsOf(t: Task, asOf: string): boolean {
