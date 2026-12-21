@@ -5,6 +5,8 @@ import Link from "next/link";
 import BrandLogo from "./BrandLogo";
 import { DangerZone } from "./DeleteOrganisation";
 import DialogManager from "./DialogManager";
+import { NavItem, NavKey, NavSection, Sidebar, SidebarPanel } from "./Sidebar";
+import { MainView, ViewLink, buildQuery, parseQuery } from "./links";
 import {
   Activity,
   BSORTS,
@@ -45,7 +47,8 @@ type PresenceMember = { id: string; name: string; role: Role; lastSeenAt: string
 // can read a task's color and open the picker without prop drilling.
 const HLContext = createContext<{ color: (id: string) => string | undefined; name: (id: string) => string; open: (id: string, e: React.MouseEvent) => void }>({ color: () => undefined, name: () => "", open: () => {} });
 function useHl() { return useContext(HLContext); }
-type MainView = "board" | "myproducts" | "mytasks" | "myreviews" | "products" | "sheet" | "report" | "activity" | "feedbacks" | "approvals";
+// Views with the search and filter controls. Links to other views leave filters out.
+const FILTER_VIEWS: MainView[] = ["board", "sheet", "report", "mytasks", "myreviews", "approvals"];
 // A multi-capability user acts under one "hat" at a time. The mode is a UI lens;
 // the server still authorizes by the user's real capability.
 type Mode = "pm" | "owner" | "reviewer" | "viewer";
@@ -53,6 +56,9 @@ const MODE_LABEL: Record<Mode, string> = { pm: "Manager", owner: "Task owner", r
 type BoardView = "kanban" | "list" | "grid";
 type Filters = { q: string; team: string; product: string; owner: string; sr: string; status: string; pm: string };
 const EMPTY_FILTERS: Filters = { q: "", team: "", product: "", owner: "", sr: "", status: "", pm: "" };
+// What a browser history entry remembers. It stays in this browser: the address
+// itself carries only what buildQuery allows.
+type Snapshot = { view: MainView; productBoardId: string | null; filters: Filters; asOf: string; range: { from: string; to: string }; mode: Mode };
 const REAL: StatusKey[] = ["NOT_STARTED", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "COMPLETE"];
 
 async function api(path: string, opts?: RequestInit) {
@@ -165,6 +171,7 @@ export default function Dashboard({ me }: { me: Me }) {
   const [hlMenu, setHlMenu] = useState<{ taskId: string; x: number; y: number } | null>(null);
   const [hlPresetsOpen, setHlPresetsOpen] = useState(false);
   const [presence, setPresence] = useState<PresenceMember[]>([]);
+  const [presenceLoaded, setPresenceLoaded] = useState(false);
   const [presenceOpen, setPresenceOpen] = useState(false);
 
   // Owner persona: My tasks + claim-your-tasks reconciliation.
@@ -306,7 +313,7 @@ export default function Dashboard({ me }: { me: Me }) {
   useEffect(() => {
     let live = true;
     const beat = () => { api("/api/presence", { method: "POST" }).catch(() => {}); };
-    const refresh = async () => { try { const d = await api("/api/presence"); if (live) setPresence(d.members || []); } catch {} };
+    const refresh = async () => { try { const d = await api("/api/presence"); if (live) setPresence(d.members || []); } catch {} finally { if (live) setPresenceLoaded(true); } };
     beat(); refresh();
     const b = setInterval(beat, 60000);
     const r = setInterval(refresh, 30000);
@@ -401,10 +408,10 @@ export default function Dashboard({ me }: { me: Me }) {
 
   // Tabs follow the active mode: PM mode shows the management tabs and To
   // confirm; Viewer mode the org-wide read-only tabs; Task owner mode just My tasks.
-  const tabDefs = useMemo<[MainView, string][]>(() => {
-    if (mode === "owner") return [["mytasks", "My tasks"]];
-    if (mode === "reviewer") return [["myreviews", "My reviews"]];
-    if (mode === "viewer") return [["board", "Board"], ["products", "Products"], ["report", "Weekly report"], ["sheet", "Sheet"]];
+  const tabsFor = useCallback((m: Mode): [MainView, string][] => {
+    if (m === "owner") return [["mytasks", "My tasks"]];
+    if (m === "reviewer") return [["myreviews", "My reviews"]];
+    if (m === "viewer") return [["board", "Board"], ["products", "Products"], ["report", "Weekly report"], ["sheet", "Sheet"]];
     // pm mode
     const base: [MainView, string][] = pmScoped
       ? [["board", "My board"], ["myproducts", "My products"], ["activity", "My activity"]]
@@ -412,7 +419,8 @@ export default function Dashboard({ me }: { me: Me }) {
     if (pendingForMe.length) base.push(["approvals", "Approvals"]);
     base.push(["feedbacks", "To confirm"]);
     return base;
-  }, [mode, pmScoped, pendingForMe.length]);
+  }, [pmScoped, pendingForMe.length]);
+  const tabDefs = useMemo(() => tabsFor(mode), [tabsFor, mode]);
   // Keep the active tab valid when the mode (and so the tab set) changes.
   useEffect(() => {
     if (tabDefs.length && !tabDefs.some(([v]) => v === view)) setView(tabDefs[0][0]);
@@ -463,18 +471,124 @@ export default function Dashboard({ me }: { me: Me }) {
     }
   }, [boardSort, asOf, activity, dispName]);
 
-  // Tabs: Left/Right/Home/End move between views (WAI-ARIA tabs pattern).
-  function onTabKey(e: React.KeyboardEvent<HTMLDivElement>) {
-    const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
-    if (!keys.includes(e.key) || !tabDefs.length) return;
-    e.preventDefault();
-    const i = Math.max(0, tabDefs.findIndex(([v]) => v === view));
-    const n = tabDefs.length;
-    const j = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + n) % n;
-    const next = tabDefs[j][0];
-    setView(next); setProductBoardId(null);
-    requestAnimationFrame(() => document.getElementById(`tab-${next}`)?.focus());
+  // ---- links: the address follows the view (UI-11) ----
+  // People are linked by account id. A name with no account has no id, so that
+  // filter stays out of the address.
+  const personId = useCallback((name: string) => {
+    const m = presence.find((x) => nn(x.name) === nn(name));
+    return m?.id || tasks.find((t) => t.owner === name && t.ownerUserId)?.ownerUserId || "";
+  }, [presence, tasks]);
+  const personName = useCallback((id: string, names: string[]) => names.find((n) => personId(n) === id) || "", [personId]);
+  const linkId = (name: string, names: string[]) => { const id = name && personId(name); return id && personName(id, names) === name ? id : ""; };
+  function viewQuery(v: MainView, board: string | null = null): string {
+    const link: ViewLink = { view: v };
+    if (board) { link.productBoard = board; link.asof = asOf; }
+    else if (FILTER_VIEWS.includes(v)) {
+      Object.assign(link, {
+        team: filters.team, product: filters.product, status: filters.status, asof: asOf,
+        owner: linkId(filters.owner, people), manager: linkId(filters.pm, pmList),
+        request: filters.sr ? scopedTasks.find((t) => t.serviceRequest === filters.sr)?.id : "",
+      });
+    }
+    if (v === "report" && (range.from !== addDaysYMD(todayYMD(), -6) || range.to !== todayYMD())) { link.from = range.from; link.to = range.to; }
+    return buildQuery(link);
   }
+  // Show what a link asks for, within what this person can already see. Returns
+  // false when some of it is not available to them.
+  const applyLink = useCallback((link: ViewLink): boolean => {
+    if (!link.view) return true;
+    const want = link.view;
+    const m = [mode, ...hats].find((h) => tabsFor(h).some(([v]) => v === want));
+    if (!m) return false;
+    let whole = true;
+    const pick = (asked: string | undefined, found: string | undefined | null) => { if (asked && !found) whole = false; return found || ""; };
+    setChosenMode(m); setView(want);
+    setProductBoardId(pick(link.productBoard, link.productBoard && productById[link.productBoard]?.id) || null);
+    setFilters({
+      ...EMPTY_FILTERS, team: link.team || "", status: link.status || "",
+      product: pick(link.product, link.product && productById[link.product]?.id),
+      owner: m === "owner" ? "" : pick(link.owner, link.owner && personName(link.owner, people)),
+      pm: pick(link.manager, link.manager && personName(link.manager, pmList)),
+      sr: pick(link.request, link.request && scopedTasks.find((t) => t.id === link.request)?.serviceRequest),
+    });
+    setAsOf(link.asof || "");
+    setRange({ from: link.from || addDaysYMD(todayYMD(), -6), to: link.to || todayYMD() });
+    return whole;
+  }, [mode, hats, tabsFor, productById, personName, people, pmList, scopedTasks]);
+
+  // Open the linked view once the data that resolves its ids is here.
+  const [linkReady, setLinkReady] = useState(false);
+  useEffect(() => {
+    if (linkReady || loading || !presenceLoaded) return;
+    if (!applyLink(parseQuery(window.location.search))) flash("Part of this link is not available to you");
+    setLinkReady(true);
+  }, [linkReady, loading, presenceLoaded, applyLink, flash]);
+
+  // A new view or product board adds a history entry; a filter change updates the
+  // current one, so Back returns to the previous view rather than undoing filters.
+  const nav = useRef<{ key: string; pending: (() => void) | null }>({ key: "", pending: null });
+  const address = linkReady ? viewQuery(view, productBoardId) : "";
+  useEffect(() => {
+    if (!linkReady) return;
+    const key = `${view}|${productBoardId || ""}`;
+    const snap: Snapshot = { view, productBoardId, filters, asOf, range, mode };
+    const url = window.location.pathname + address;
+    const write = (how: "pushState" | "replaceState") => { try { window.history[how]({ pb: snap }, "", url); } catch {} };
+    if (nav.current.key && nav.current.key !== key) {
+      nav.current.pending?.(); // finish the entry being left
+      nav.current = { key, pending: null };
+      write("pushState");
+      return;
+    }
+    nav.current.key = key;
+    // Browsers limit how often the address may change, so typing is grouped.
+    const run = () => { nav.current.pending = null; write("replaceState"); };
+    nav.current.pending = run;
+    const t = setTimeout(run, 200);
+    return () => clearTimeout(t);
+  }, [linkReady, address, view, productBoardId, filters, asOf, range, mode]);
+  useEffect(() => {
+    if (!linkReady) return;
+    const onPop = (e: PopStateEvent) => {
+      const s = (e.state as { pb?: Snapshot } | null)?.pb;
+      const link = parseQuery(window.location.search);
+      nav.current = { key: s ? `${s.view}|${s.productBoardId || ""}` : `${link.view || view}|${link.productBoard || ""}`, pending: null };
+      setDetailProduct(null);
+      if (!s) { applyLink(link); return; }
+      setChosenMode(s.mode); setView(s.view); setProductBoardId(s.productBoardId); setFilters(s.filters); setAsOf(s.asOf); setRange(s.range);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [linkReady, applyLink, view]);
+  const viewLabel = tabDefs.find(([v]) => v === view)?.[1] || "";
+  useEffect(() => { if (viewLabel) document.title = `${viewLabel} · ProdBoard`; }, [viewLabel]);
+
+  // ---- sidebar (UI-09) ----
+  // Open by default where all five columns still fit beside it; after that, the
+  // person's own choice is remembered.
+  const [navOpen, setNavOpen] = useState(false);
+  const [navPanel, setNavPanel] = useState(false);
+  useEffect(() => {
+    const wide = matchMedia("(min-width:1620px)");
+    const phone = matchMedia("(max-width:767px)");
+    const fit = () => { const saved = ls("pdt_nav", ""); setNavOpen(saved ? saved === "open" : wide.matches); if (!phone.matches) setNavPanel(false); };
+    fit();
+    wide.addEventListener("change", fit); phone.addEventListener("change", fit);
+    return () => { wide.removeEventListener("change", fit); phone.removeEventListener("change", fit); };
+  }, []);
+  function toggleNav() { lsSet("pdt_nav", navOpen ? "closed" : "open"); setNavOpen(!navOpen); }
+  const navItem = (v: MainView): NavItem[] => {
+    const label = tabDefs.find(([x]) => x === v)?.[1];
+    if (!label) return [];
+    const count = v === "board" && !loading ? visible.filter((t) => !t.pending).length : v === "approvals" ? pendingForMe.length : undefined;
+    return [{ key: v as NavKey, label, count, href: `/dashboard${viewQuery(v)}`, current: view === v, onSelect: () => { setView(v); setProductBoardId(null); } }];
+  };
+  const navSections: NavSection[] = [
+    { label: "My work", items: (["mytasks", "myreviews", "myproducts", "approvals", "feedbacks"] as MainView[]).flatMap(navItem) },
+    { label: "Workspace", items: [...(["board", "products", "sheet"] as MainView[]).flatMap(navItem), { key: "groups", label: "Groups", onSelect: () => setGroupsModalOpen(true) }] },
+    { label: "Reports", items: (["report", "activity"] as MainView[]).flatMap(navItem) },
+  ];
+  const navSettings: NavItem | undefined = isAdmin && mode === "pm" ? { key: "settings", label: "Org settings", onSelect: () => setOrgTab("general") } : undefined;
 
   // The header's + Task. On a product's board it starts on that product, when
   // the user may add to it.
@@ -539,6 +653,22 @@ export default function Dashboard({ me }: { me: Me }) {
     downloadCSV(`weekly-report-${range.from}-to-${range.to}.csv`, [...header, ...rows]);
   }
 
+  const navLogo = (
+    <Link href="/" className="logo navlogo" style={{ textDecoration: "none", color: "inherit" }} title="Go to ProdBoard home">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img className="navmark" src="/prodboard-icon.png" alt="ProdBoard home" width={30} height={30} />
+      <BrandLogo height={26} sub={orgName || undefined} />
+    </Link>
+  );
+  // Quieter details that used to sit in the header.
+  const navFoot = (
+    <>
+      <button type="button" className="navitem navonline" data-tip={`${onlineCount} online`} onClick={() => { setNavPanel(false); setPresenceOpen((o) => !o); }}>
+        <span className="navdot"><span className="live-dot" /></span><span className="navtext">{onlineCount} online</span>
+      </button>
+      {lastActivity && <div className="navupd" title={`${eventText(lastActivity)} by ${lastActivity.author}`}>Updated {relTime(lastActivity.ts)}{lastActivity.author ? ` by ${lastActivity.author}` : ""}</div>}
+    </>
+  );
   const boardProduct = productBoardId ? productById[productBoardId] : undefined;
   const pickSort = (s: string) => { setBoardSort(s); lsSet("pdt_bsort", s); };
   const pickMyTaskView = (v: "list" | "grid") => { setMyTaskView(v); lsSet("pdt_mtview", v); };
@@ -550,14 +680,15 @@ export default function Dashboard({ me }: { me: Me }) {
       <div className="app">
       {staging && <div className="stagingbar">Staging environment, for testing only. Your real work lives at <a href="https://prodboard.app">prodboard.app</a>.</div>}
       <a href="#main" className="skiplink">Skip to content</a>
+      <div className="shell">
+      <Sidebar open={navOpen} onToggle={toggleNav} logo={navLogo} sections={navSections} settings={navSettings} foot={navFoot} />
+      <div className="appmain">
       <header className="brand">
-        <h1 className="sr-only">ProdBoard dashboard</h1>
-        <Link href="/" className="logo" style={{ textDecoration: "none", color: "inherit" }} title="Go to ProdBoard home" aria-label="ProdBoard home">
-          <BrandLogo height={30} sub={orgName ? `Organization: ${orgName}` : "Tech delivery visibility"} />
-        </Link>
+        <button type="button" className="iconbtn navopen" aria-label="Menu" aria-haspopup="dialog" aria-expanded={navPanel} onClick={() => setNavPanel(true)}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        </button>
+        <h1 className="viewtitle">{viewLabel || "ProdBoard"}</h1>
         <div className="spacer" />
-        {lastActivity && <div className="lastupd" title={`${eventText(lastActivity)} by ${lastActivity.author}`}><span className="lu-k">Last update</span><span className="lu-v">{relTime(lastActivity.ts)}{lastActivity.author ? ` · ${lastActivity.author}` : ""}</span></div>}
-        <button className="presencepill" onClick={() => setPresenceOpen((o) => !o)} title="Who is online" aria-label={`${onlineCount} online. Show who is online`}><span className="live-dot" />{onlineCount}<span className="pp-word"> online</span></button>
         {(canWrite || canOwnerCreate) && <button type="button" className="btn primary addtask" onClick={addTask}>+ Task</button>}
         <button className="bellbtn" onClick={() => { setNotifOpen((o) => !o); }} title="Notifications" aria-label={`Notifications${notifUnread ? `, ${notifUnread} unread` : ""}`}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
@@ -571,7 +702,6 @@ export default function Dashboard({ me }: { me: Me }) {
             </select>
           </label>
         )}
-        {isAdmin && mode === "pm" && <button className="btn ghost sm orgbtn" onClick={() => setOrgTab("general")}>Org settings</button>}
         <div className="acctmenu">
           <button type="button" className="acctbtn" aria-haspopup="true" aria-expanded={acctOpen} aria-controls="acctpanel" onClick={() => setAcctOpen((o) => !o)} title="Account and settings">
             <span className="acct-avatar" aria-hidden="true">{(me.name || "?").trim().charAt(0).toUpperCase()}</span>
@@ -607,7 +737,6 @@ export default function Dashboard({ me }: { me: Me }) {
                     <div className="acct-k">Workspace</div>
                     {/* Admins reach Members, Invites and Feature alerts through Org settings. Leads cannot open
                         Org settings, so they keep Invite here; so does an admin acting under another mode. */}
-                    {isAdmin && mode === "pm" && <button type="button" className="acct-narrow" onClick={() => { setAcctOpen(false); setOrgTab("general"); }}>Org settings</button>}
                     {((isLead && !isAdmin) || (isAdmin && mode !== "pm")) && <button type="button" onClick={() => { setAcctOpen(false); setInviteOpen(true); }}>Invite people</button>}
                     {(isAdmin || isLead) && mode === "pm" && <button type="button" onClick={() => { setAcctOpen(false); setTeamsOpen(true); }}>Teams</button>}
                   </div>
@@ -620,18 +749,7 @@ export default function Dashboard({ me }: { me: Me }) {
         </div>
       </header>
 
-      <nav className="controls" aria-label="Views and filters">
-        <div className="tabs" role="tablist" aria-label="Views" onKeyDown={onTabKey}>
-          {tabDefs.map(([v, label]) => (
-            <button key={v} id={`tab-${v}`} className="tab" role="tab" aria-selected={view === v} aria-controls="viewpanel" tabIndex={view === v ? 0 : -1} onClick={() => { setView(v); setProductBoardId(null); }}>
-              {label}
-              {v === "board" && !loading ? <span className="cnt">({visible.filter((t) => !t.pending).length})</span> : null}
-              {v === "activity" && scopedActivity.length ? <span className="cnt">({scopedActivity.length})</span> : null}
-              {v === "approvals" && pendingForMe.length ? <span className="cnt">({pendingForMe.length})</span> : null}
-            </button>
-          ))}
-        </div>
-
+      <section className="controls" aria-label="View controls">
         {/* One row of controls for whichever view is showing. */}
         <div className="ctlrow">
           <div className="segmented" role="group" aria-label="Products shown">
@@ -648,7 +766,7 @@ export default function Dashboard({ me }: { me: Me }) {
               <ViewSwitch value={pbView} onChange={(v) => { setPbView(v); lsSet("pdt_pbview", v); }} />
               <MoreMenu items={[["Highlight presets", () => setHlPresetsOpen(true)]]} />
             </>
-          ) : view !== "activity" && view !== "products" && view !== "myproducts" && view !== "feedbacks" ? (
+          ) : FILTER_VIEWS.includes(view) ? (
             <>
               <input type="search" className="ctlsearch" aria-label="Search tasks" placeholder="Search tasks…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
               <FilterMenu count={activeFilters.length} canClear={activeFilters.length > 0 || !!filters.q} onClear={() => { setFilters(EMPTY_FILTERS); setAsOf(""); }}>
@@ -661,7 +779,7 @@ export default function Dashboard({ me }: { me: Me }) {
                 <div className="fpfield"><label htmlFor="asof">As of</label><input id="asof" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></div>
               </FilterMenu>
               {activeFilters.map(([key, label, clear]) => (
-                <button key={key} type="button" className="ftag" aria-label={`Remove filter ${label}`} title={label} onClick={() => { document.getElementById("filtersbtn")?.focus(); clear(); }}><span className="ftag-t">{label}</span><span aria-hidden="true">✕</span></button>
+                <button key={key} type="button" className="ftag" aria-label={`Remove filter ${label}`} title={(key === "owner" && !linkId(filters.owner, people)) || (key === "pm" && !linkId(filters.pm, pmList)) ? `${label}. Not included in this view's link, because this person has no account` : label} onClick={() => { document.getElementById("filtersbtn")?.focus(); clear(); }}><span className="ftag-t">{label}</span><span aria-hidden="true">✕</span></button>
               ))}
               <span className="grow" />
               {view === "board" && boardView !== "kanban" && <SortSelect value={boardSort} onChange={pickSort} />}
@@ -698,7 +816,7 @@ export default function Dashboard({ me }: { me: Me }) {
             <button className="btn ghost sm" onClick={() => setGroupsModalOpen(true)}>Manage groups</button>
           </div>
         )}
-      </nav>
+      </section>
 
       <div className="appscroll">
       {asOf && (
@@ -710,7 +828,7 @@ export default function Dashboard({ me }: { me: Me }) {
       )}
 
       <main id="main" tabIndex={-1}>
-        <div id="viewpanel" role="tabpanel" aria-labelledby={`tab-${view}`}>
+        <div>
         {featureAlerts.length > 0 && (
           <div className="fa-stack">
             {featureAlerts.map((a) => (
@@ -740,6 +858,9 @@ export default function Dashboard({ me }: { me: Me }) {
       </main>
       </div>
       </div>
+      </div>
+      </div>
+      {navPanel && <SidebarPanel onClose={() => setNavPanel(false)} logo={navLogo} sections={navSections} settings={navSettings} foot={navFoot} />}
 
       {taskModal.open && (
         <TaskModal editing={taskModal.editing} preProduct={taskModal.preProduct ?? null} preStatus={taskModal.preStatus ?? null} products={writeSet ? products.filter((p) => productWritable(p)) : products} teamOptions={teamOptions} people={people} registered={registeredOwners} srList={srList} tasks={tasks} members={presence} isAdmin={me.role === "ADMIN"}
