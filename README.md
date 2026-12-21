@@ -4,7 +4,7 @@ Live visibility of pending deliverables across your teams: a shared board (Kanba
 
 ## What it does
 
-- **Main Board** with three views: Kanban (drag a task between status columns), List, and Card grid. List and Card grid sort by Priority, Due date, Status, Owner, Product or Last update.
+- **Board** with three views: Kanban (drag a task between status columns), List, and Card grid. List and Card grid sort by Priority, Due date, Status, Owner, Product or Last update.
 - **Products**: each product is a name + one platform type (e.g. "Winbundle Mobile App"). Products are created once, name and PM are editable afterwards, type is fixed, and products are **decommissioned** (hidden) rather than deleted. Each product has its own detail panel and its own Product Board (same three views).
 - **Tasks** carry a product, owner, team/function, 3-level priority, status, start/due dates, an optional service request, and a blocker. Every change is written to **task history** and a shared **activity feed**.
 - **Weekly report** over a date range, grouped by service request then product, ready to export.

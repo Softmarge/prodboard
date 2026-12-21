@@ -13,6 +13,8 @@
   --shadow:0 1px 2px rgba(16,24,40,.06),0 1px 3px rgba(16,24,40,.08);
   --shadow-lg:0 10px 30px rgba(16,24,40,.18);
   --radius:10px; --radius-sm:7px;
+  /* Selected items: soft teal with teal text, mixed toward the text colour for 4.5:1. */
+  --sel-bg:var(--accent-soft); --sel-fg:color-mix(in srgb,var(--accent) 75%,var(--fg));
   --ui:"IBM Plex Sans",system-ui,-apple-system,Segoe UI,Roboto,sans-serif;
   --mono:"IBM Plex Mono",ui-monospace,SFMono-Regular,Menlo,monospace;
   color-scheme:light;
@@ -65,7 +67,7 @@ select,input,textarea{font-family:inherit;font-size:inherit;color:var(--fg)}
 :focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 
 /* ---- brand bar ---- */
-.brand{flex:0 0 auto;position:relative;z-index:40;display:flex;align-items:center;gap:12px;padding:10px 16px;background:var(--surface);border-bottom:1px solid var(--border);box-shadow:var(--shadow)}
+.brand{flex:0 0 auto;position:relative;z-index:40;display:flex;align-items:center;gap:12px;padding:4px 16px;background:var(--surface);border-bottom:1px solid var(--border);box-shadow:var(--shadow)}
 .logo{display:flex;align-items:center;gap:9px;min-width:0}
 .logo .mk{width:28px;height:28px;border-radius:7px;flex:none;display:block;object-fit:contain}
 .logo .nm{font-weight:700;letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -87,19 +89,37 @@ select,input,textarea{font-family:inherit;font-size:inherit;color:var(--fg)}
 .iconbtn{width:32px;height:32px;border:1px solid var(--border-strong);background:var(--surface-2);border-radius:var(--radius-sm);display:grid;place-items:center;color:var(--muted)}
 .iconbtn:hover{color:var(--fg);border-color:var(--accent)}
 
+.addtask{min-height:36px}
+
 /* ---- control bar ---- */
-.controls{flex:0 0 auto;position:relative;z-index:30;background:var(--bg);border-bottom:1px solid var(--border);padding:10px 16px;display:flex;flex-direction:column;gap:10px}
+.controls{flex:0 0 auto;position:relative;z-index:30;background:var(--bg);border-bottom:1px solid var(--border);padding:4px 16px;display:flex;flex-direction:column;gap:4px}
 .tabs{display:flex;gap:4px;flex-wrap:wrap}
-.tab{padding:7px 13px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--muted);font-weight:500}
+.tab{padding:4px 13px;border-radius:999px;border:1px solid transparent;background:transparent;color:var(--muted);font-weight:500}
 .tab:hover{color:var(--fg);background:var(--surface-2)}
-.tab[aria-selected="true"]{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.tab[aria-selected="true"]{background:var(--sel-bg);color:var(--sel-fg);border-color:var(--accent);font-weight:600}
 .tab .cnt{font-size:11px;margin-left:5px}
-.groupbar{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
-.grouppanel{display:flex;gap:8px;align-items:center;flex-wrap:wrap;flex:1;min-width:0;padding-left:10px;border-left:1px solid var(--border)}
+/* The single control row: scope, search, filters, then sort, view and More at the right. */
+.ctlrow{display:flex;gap:6px 8px;align-items:center;flex-wrap:wrap;min-height:30px}
+.ctlrow input[type="search"],.ctlrow select{padding:2px 9px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);min-width:0;height:28px;font-size:13px}
+.ctlrow .ctlsearch{flex:0 1 240px;min-width:130px}
+.ctlrow .btn.sm{min-height:28px}
+.ctlrow .viewmenu{margin-left:auto}
+.caret{font-size:10px;opacity:.7}
+.filtermenu{position:relative}
+.filterpanel{position:absolute;left:0;top:calc(100% + 4px);z-index:40;width:420px;max-width:calc(100vw - 24px);max-height:calc(100dvh - 170px);overflow:auto;background:var(--surface);border:1px solid var(--border-strong);border-radius:var(--radius);box-shadow:var(--shadow-lg);padding:10px 14px 14px}
+.fphead{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
+.fpgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px}
+.fpfield label{display:block;font-size:12px;color:var(--muted);font-weight:500;margin-bottom:3px}
+.filterpanel .fpfield select,.filterpanel .fpfield input{width:100%;height:34px;padding:5px 8px;border:1px solid var(--border-strong);border-radius:var(--radius-sm);background:var(--surface-2)}
+.fpfoot{display:flex;justify-content:flex-end;margin-top:12px}
+.ftag{display:inline-flex;align-items:center;gap:6px;max-width:220px;min-height:26px;padding:2px 9px;border-radius:999px;border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font-size:12px}
+.ftag:hover{border-color:var(--accent)}
+.ftag-t{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.grouppanel{display:flex;gap:8px;align-items:center;flex-wrap:wrap;min-width:0}
 .grouppills{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 .gpill{display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:999px;border:1px solid var(--border-strong);background:var(--surface);color:var(--muted);font-weight:500;font-size:13px}
 .gpill:hover{color:var(--fg);background:var(--surface-2)}
-.gpill.on{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.gpill.on{background:var(--sel-bg);color:var(--sel-fg);border-color:var(--accent)}
 .gpill .gcount{font-size:11px;opacity:.75;font-variant-numeric:tabular-nums}
 .gpick{display:flex;align-items:flex-start;gap:8px;padding:9px 10px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);cursor:pointer}
 .gpick:hover{background:var(--surface-2)}
@@ -110,9 +130,6 @@ select,input,textarea{font-family:inherit;font-size:inherit;color:var(--fg)}
 .gpickrow:hover{background:var(--surface-2)}
 .gpickrow.on{background:var(--accent-soft)}
 .gpickrow .gpick-name{font-weight:600}
-.filterrow{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-.filterrow select,.filterrow input[type="search"]{padding:6px 9px;border:1px solid var(--border);border-radius:var(--radius-sm);background:var(--surface);min-width:0}
-.filterrow input[type="search"]{flex:1;min-width:130px}
 .grow{flex:1}
 .btn{padding:7px 13px;border-radius:var(--radius-sm);border:1px solid var(--border-strong);background:var(--surface);color:var(--fg);font-weight:500;white-space:nowrap}
 .btn:hover{border-color:var(--accent)}
@@ -131,15 +148,16 @@ select,input,textarea{font-family:inherit;font-size:inherit;color:var(--fg)}
 .asof-banner .tag{font-family:var(--mono);font-size:12px}
 
 /* ---- main ---- */
-main{padding:16px;max-width:1600px;margin:0 auto}
+/* Full width, so the views share the controls' left edge on every screen. */
+main{padding:8px 16px 16px}
 .empty{padding:48px 20px;text-align:center;color:var(--muted)}
 .empty h3{color:var(--fg);margin-bottom:6px}
 
 /* board */
 /* All five status buckets share one row and fill the width; each scrolls on its own. */
 .board{display:grid;gap:14px;grid-template-columns:repeat(5,minmax(0,1fr));align-items:start}
-.col{background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius);padding:12px;min-width:0;display:flex;flex-direction:column;max-height:max(320px,calc(100dvh - var(--chrome,236px) - 84px))}
-.col>h3{font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;color:var(--fg);flex:none}
+.col{background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius);padding:8px 10px 10px;min-width:0;display:flex;flex-direction:column;max-height:max(320px,calc(100dvh - var(--chrome,130px) - 26px))}
+.col>h3{font-size:13px;display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:7px;color:var(--fg);flex:none}
 .col>h3 .n{font-family:var(--mono);font-size:12px;color:var(--muted);background:var(--surface);padding:1px 7px;border-radius:999px;border:1px solid var(--border)}
 .cards{display:flex;flex-direction:column;gap:9px;overflow-y:auto;min-height:0;flex:1;padding-right:3px}
 /* Narrow screens: let the buckets scroll sideways rather than squashing. */
@@ -149,6 +167,8 @@ main{padding:16px;max-width:1600px;margin:0 auto}
 .card .title{font-weight:600;min-width:0;line-height:1.3}
 .card .meta{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:8px;color:var(--muted);font-size:12px}
 .card .meta .who{color:var(--fg)}
+.card .due.late,.pdtask .due.late{color:color-mix(in srgb,var(--s-overdue) 80%,var(--fg));font-weight:600}
+.card .meta.oneline,.pdtask .meta.oneline{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Newly created: accent border + bold title, no fill. The accent strength
    follows --new (1 at creation, decaying to 0 over 2h), so it fades out
    gradually. The card's left edge stays the status stripe. */
@@ -165,6 +185,7 @@ main{padding:16px;max-width:1600px;margin:0 auto}
 /* status chip */
 /* Text mixes the status hue toward the page foreground so every chip reaches 4.5:1 in both themes; the dot keeps the pure hue. */
 .chip{display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;padding:2px 8px;border-radius:999px;white-space:nowrap;color:color-mix(in srgb,var(--c) 55%,var(--fg));background:color-mix(in srgb,var(--c) 13%,transparent);border:1px solid color-mix(in srgb,var(--c) 35%,transparent)}
+.chips{display:inline-flex;flex-wrap:wrap;gap:4px 6px;align-items:center}
 .chip .dot{width:6px;height:6px;border-radius:50%;background:var(--c)}
 .chip.ns{--c:var(--s-notstarted)} .chip.ip{--c:var(--s-progress)} .chip.rv{--c:var(--s-review)}
 .chip.cp{--c:var(--s-complete)} .chip.ov{--c:var(--s-overdue)} .chip.bl{--c:var(--s-blocked)}
@@ -265,7 +286,6 @@ table.sheet .due.late{color:color-mix(in srgb,var(--s-overdue) 65%,var(--fg));fo
 
 /* ---- board views, products view, product board (ported from the board) ---- */
 .pbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
-.pbbar{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:14px}
 .ctxbox{background:var(--surface-2);border:1px solid var(--border);border-radius:var(--radius-sm);padding:10px 12px;margin-bottom:12px}
 .ctxlabel{font-size:11px;text-transform:uppercase;letter-spacing:.4px;color:var(--muted);margin-bottom:4px}
 .ctxbody{white-space:pre-wrap;line-height:1.45}
@@ -273,14 +293,15 @@ table.sheet .due.late{color:color-mix(in srgb,var(--s-overdue) 65%,var(--fg));fo
 .pbtitle{font-size:14px;color:var(--muted)}
 .pbtitle b{color:var(--fg)}
 .segmented{display:inline-flex;border:1px solid var(--border-strong);border-radius:var(--radius-sm);overflow:hidden}
+.segmented button:focus-visible{outline-offset:-2px}
 .segmented button{padding:5px 11px;background:var(--surface);border:0;color:var(--muted);font-size:12px}
-.segmented button[aria-pressed="true"]{background:var(--accent);color:var(--accent-fg)}
+.segmented button[aria-pressed="true"]{background:var(--sel-bg);color:var(--sel-fg);font-weight:600;box-shadow:inset 0 0 0 1px var(--accent)}
 .modepick{display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--surface)}
 .modepick-k{font-size:12px;color:var(--muted);font-weight:600}
 .modepick select{border:0;background:transparent;color:var(--fg);font-size:12px;font-weight:600;padding:2px 2px}
 .rolechecks{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .rolechk{display:inline-flex;align-items:center;gap:5px;font-size:12px;padding:4px 9px;border:1px solid var(--border-strong);border-radius:999px;background:var(--surface);color:var(--muted);cursor:pointer}
-.rolechk.on{background:var(--accent);color:var(--accent-fg);border-color:var(--accent)}
+.rolechk.on{background:var(--sel-bg);color:var(--sel-fg);border-color:var(--accent)}
 .rolechk input{margin:0}
 .fa-stack{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
 .fa-card{display:flex;gap:12px;align-items:flex-start;justify-content:space-between;padding:12px 14px;border:1px solid var(--accent);border-radius:var(--radius-sm);background:var(--surface-2)}
@@ -304,6 +325,12 @@ table.sheet .due.late{color:color-mix(in srgb,var(--s-overdue) 65%,var(--fg));fo
 .tt-actions{display:inline-flex;align-items:center;gap:6px;flex:none}
 .hldot{position:relative;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--border-strong);background:transparent;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;padding:0}
 .hldot:hover{border-color:var(--accent)}
+/* A personal highlight: the filled dot and a thin top line. The dot's darker rim keeps pale colours visible. */
+.hldot.on{background:var(--hl);border-color:color-mix(in srgb,var(--hl) 35%,var(--fg))}
+.card.hl,.pdtask.hl{position:relative}
+.card.hl::before,.pdtask.hl::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--hl);border-top-right-radius:var(--radius-sm)}
+.rowbtn.hl td{box-shadow:inset 0 3px 0 var(--hl)}
+.rowbtn.hl.isnew td:first-child{box-shadow:inset 0 3px 0 var(--hl),inset 3px 0 0 var(--new-line)}
 td .hldot{margin:0 auto}
 .hlscrim{position:fixed;inset:0;z-index:70}
 .hlmenu{position:fixed;z-index:71;width:220px;background:var(--surface);border:1px solid var(--border-strong);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.28);padding:6px;display:flex;flex-direction:column;gap:2px}
@@ -364,10 +391,13 @@ td .hldot{margin:0 auto}
 .card[draggable="true"]{cursor:grab}
 .card[draggable="true"]:active{cursor:grabbing}
 .tt-row{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
-.prbadge{font-size:10px;font-weight:700;letter-spacing:.3px;padding:1px 6px;border-radius:5px;white-space:nowrap;flex:none}
-.prbadge.p1{color:#fff;background:#e11d48}
-.prbadge.p2{color:#fff;background:#b45309}
-.prbadge.p3{color:var(--muted);background:transparent;border:1px solid var(--border-strong)}
+.prbadge{font-size:10px;font-weight:500;letter-spacing:.3px;padding:1px 6px;border-radius:5px;white-space:nowrap;flex:none}
+/* Neutral, so red stays for overdue. P1 stands out by weight. */
+.prbadge.p1{color:var(--fg);background:var(--surface-3);border:1px solid var(--border-strong);font-weight:700}
+.prbadge.p2{color:var(--muted);background:var(--surface-2);border:1px solid var(--border)}
+.prbadge.p3{color:var(--muted);background:transparent;border:1px solid var(--border)}
+.blockernote{position:relative;color:var(--fg)}
+.blockernote .flag{color:var(--s-blocked);margin-right:4px}
 .pgrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
 .pcard{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:7px;min-width:0}
 .pcard.decom,.prowx.decom{opacity:.6}
@@ -468,6 +498,8 @@ td .hldot{margin:0 auto}
 main:focus{outline:none}
 /* Task titles on cards and rows are buttons so the keyboard can reach and open every task. */
 .cardopen{all:unset;cursor:pointer;font:inherit;font-weight:600;color:inherit;line-height:1.3;overflow-wrap:anywhere}
+/* Cards stop a title at two lines; the task panel shows it in full. */
+.card .cardopen,.pdtask .title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .cardopen:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
 .card:has(.cardopen:focus-visible),tr:has(.cardopen:focus-visible) td{box-shadow:0 0 0 2px var(--accent)}
 tr:has(.cardopen:focus-visible) td{box-shadow:inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}
@@ -505,9 +537,7 @@ fieldset.plainset legend{padding:0}
 @media (max-width:900px){.lastupd{display:none}}
 @media (max-width:600px){.brand{gap:8px;padding:8px 12px}.orgbtn,.modepick,.acct-name,.acctbtn .caret{display:none}.acctbtn{padding:4px}.pp-word{display:none}.presencepill{padding:7px 10px}}
 
-/* ---- foldable filters (Batch B) ---- */
-.filterset{display:contents}
-.filtertoggle{display:none}
+/* ---- small screens ---- */
 @media (max-width:768px){
   /* Controls scroll away with the page so the board gets the screen; only the brand bar stays. */
   .app{height:auto;min-height:100dvh;overflow:visible}
@@ -515,11 +545,14 @@ fieldset.plainset legend{padding:0}
   .brand{position:sticky;top:0}
   .controls{z-index:auto}
   .col{max-height:none}
-  .filtertoggle{display:inline-flex}
-  .filterrow input[type="search"]{flex:1 1 140px}
-  .filterrow:not(.open) .filterset{display:none}
-  .filterrow.open .filterset{display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%}
-  .filterrow.open .filterset select{flex:1 1 150px}
+  .ctlrow .ctlsearch{flex:1 1 140px}
+}
+
+@media (max-width:520px){
+  /* The panel spans the screen, whichever line of the row its button wraps to. */
+  .ctlrow{position:relative}
+  .filtermenu{position:static}
+  .filterpanel{right:0;width:auto;max-width:none;max-height:none}
 }
 
 /* ---- Org settings tabs ---- */

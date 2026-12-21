@@ -9,10 +9,9 @@ import {
   Activity,
   BSORTS,
   EDIT_STATUSES,
-  EffKey,
+  Effective,
   Group,
   Member,
-  ORDER,
   PTYPES,
   Product,
   Role,
@@ -26,12 +25,15 @@ import {
   fmtTs,
   isoToYMD,
   lastUpdateFor,
+  matchesStatus,
+  overdueAt,
   priorityOf,
   productDisplay,
   productOption,
   relTime,
   roleLabel,
   statusMeta,
+  statusRank,
   todayYMD,
 } from "./helpers";
 
@@ -41,18 +43,13 @@ type PresenceMember = { id: string; name: string; role: Role; lastSeenAt: string
 
 // Per-user task highlights, shared through context so deep card/row components
 // can read a task's color and open the picker without prop drilling.
-const HLContext = createContext<{ color: (id: string) => string | undefined; open: (id: string, e: React.MouseEvent) => void }>({ color: () => undefined, open: () => {} });
+const HLContext = createContext<{ color: (id: string) => string | undefined; name: (id: string) => string; open: (id: string, e: React.MouseEvent) => void }>({ color: () => undefined, name: () => "", open: () => {} });
 function useHl() { return useContext(HLContext); }
-// Low-alpha tint from a #rrggbb color, for row and card backgrounds.
-function hlTint(color?: string): string | undefined {
-  if (!color) return undefined;
-  return /^#[0-9a-fA-F]{6}$/.test(color) ? color + "2E" : color;
-}
 type MainView = "board" | "myproducts" | "mytasks" | "myreviews" | "products" | "sheet" | "report" | "activity" | "feedbacks" | "approvals";
 // A multi-capability user acts under one "hat" at a time. The mode is a UI lens;
 // the server still authorizes by the user's real capability.
 type Mode = "pm" | "owner" | "reviewer" | "viewer";
-const MODE_LABEL: Record<Mode, string> = { pm: "Manager", owner: "Task Owner", reviewer: "Reviewer", viewer: "Viewer" };
+const MODE_LABEL: Record<Mode, string> = { pm: "Manager", owner: "Task owner", reviewer: "Reviewer", viewer: "Viewer" };
 type BoardView = "kanban" | "list" | "grid";
 type Filters = { q: string; team: string; product: string; owner: string; sr: string; status: string; pm: string };
 const EMPTY_FILTERS: Filters = { q: "", team: "", product: "", owner: "", sr: "", status: "", pm: "" };
@@ -75,6 +72,14 @@ function lsSet(key: string, v: string) { try { localStorage.setItem(key, v); } c
 function Chip({ status }: { status: string }) {
   const s = statusMeta(status);
   return <span className={`chip ${s.cls}`}><span className="dot" />{s.label}</span>;
+}
+// The real status, plus a separate Overdue tag when the task is late.
+function StatusChips({ e }: { e: Effective }) {
+  return <span className="chips"><Chip status={e.status} />{e.overdue ? <Chip status="OVERDUE" /> : null}</span>;
+}
+// Why a task is stuck: a flag in the Blocked colour, with ordinary text.
+function BlockerNote({ text }: { text: string }) {
+  return <span className="blockernote"><span className="flag" aria-hidden="true">⚑</span><span className="sr-only">Blocker: </span>{text}</span>;
 }
 function PrBadge({ t }: { t: Task }) {
   const p = priorityOf(t);
@@ -162,7 +167,7 @@ export default function Dashboard({ me }: { me: Me }) {
   const [presence, setPresence] = useState<PresenceMember[]>([]);
   const [presenceOpen, setPresenceOpen] = useState(false);
 
-  // Owner persona: My Tasks + claim-your-tasks reconciliation.
+  // Owner persona: My tasks + claim-your-tasks reconciliation.
   const [claimable, setClaimable] = useState<{ id: string; title: string; owner: string; productId: string | null }[]>([]);
   const [chosenMode, setChosenMode] = useState<Mode>(() => (ls("pdt_mode", "") as Mode) || "pm");
   const [claimOpen, setClaimOpen] = useState(false);
@@ -204,7 +209,6 @@ export default function Dashboard({ me }: { me: Me }) {
     const ro = new ResizeObserver(set); parts.forEach((el) => ro.observe(el)); set();
     return () => ro.disconnect();
   }, []);
-  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const loadAll = useCallback(async () => {
     const d = await api("/api/bootstrap");
@@ -296,7 +300,7 @@ export default function Dashboard({ me }: { me: Me }) {
     setHighlights((prev) => { const n = { ...prev }; if (color) n[taskId] = color; else delete n[taskId]; return n; });
     api("/api/highlights", { method: "POST", body: JSON.stringify({ taskId, color }) }).catch(() => {});
   }, []);
-  const hlCtx = useMemo(() => ({ color: (id: string) => highlights[id], open: (id: string, e: React.MouseEvent) => setHlMenu({ taskId: id, x: e.clientX, y: e.clientY }) }), [highlights]);
+  const hlCtx = useMemo(() => ({ color: (id: string) => highlights[id], name: (id: string) => hlPresets.find((p) => p.color.toLowerCase() === (highlights[id] || "").toLowerCase())?.name || "", open: (id: string, e: React.MouseEvent) => setHlMenu({ taskId: id, x: e.clientX, y: e.clientY }) }), [highlights, hlPresets]);
 
   // Presence: heartbeat and roster refresh on an interval.
   useEffect(() => {
@@ -353,8 +357,8 @@ export default function Dashboard({ me }: { me: Me }) {
   const reviewsTasks = myReviewedTasks.length > 0;
 
   // The hats this user holds. A user with more than one gets a mode switcher and
-  // acts under one hat at a time (do owner work in Task Owner mode, confirm in PM
-  // mode). Default order is the priority order below: PM, Task Owner, Reviewer, Viewer.
+  // acts under one hat at a time (do owner work in Task owner mode, confirm in PM
+  // mode). Default order is the priority order below: PM, Task owner, Reviewer, Viewer.
   const hats = useMemo<Mode[]>(() => {
     const h: Mode[] = [];
     if (canManage) h.push("pm");
@@ -395,18 +399,18 @@ export default function Dashboard({ me }: { me: Me }) {
     setView(m === "owner" ? "mytasks" : m === "reviewer" ? "myreviews" : "board");
   }
 
-  // Tabs follow the active mode: PM mode shows the management tabs and Owner
-  // Feedbacks; Viewer mode the org-wide read-only tabs; Task Owner mode just My Tasks.
+  // Tabs follow the active mode: PM mode shows the management tabs and To
+  // confirm; Viewer mode the org-wide read-only tabs; Task owner mode just My tasks.
   const tabDefs = useMemo<[MainView, string][]>(() => {
-    if (mode === "owner") return [["mytasks", "My Tasks"]];
-    if (mode === "reviewer") return [["myreviews", "My Reviews"]];
-    if (mode === "viewer") return [["board", "Main Board"], ["products", "Products"], ["report", "Weekly report"], ["sheet", "Sheet"]];
+    if (mode === "owner") return [["mytasks", "My tasks"]];
+    if (mode === "reviewer") return [["myreviews", "My reviews"]];
+    if (mode === "viewer") return [["board", "Board"], ["products", "Products"], ["report", "Weekly report"], ["sheet", "Sheet"]];
     // pm mode
     const base: [MainView, string][] = pmScoped
-      ? [["board", "My Main Board"], ["myproducts", "My Products"], ["activity", "My Activity"]]
-      : [["board", "Main Board"], ["myproducts", "My Products"], ["products", "Products"], ["sheet", "Sheet"], ["report", "Weekly report"], ["activity", "Activity"]];
+      ? [["board", "My board"], ["myproducts", "My products"], ["activity", "My activity"]]
+      : [["board", "Board"], ["myproducts", "My products"], ["products", "Products"], ["sheet", "Sheet"], ["report", "Weekly report"], ["activity", "Activity"]];
     if (pendingForMe.length) base.push(["approvals", "Approvals"]);
-    base.push(["feedbacks", "Owner Feedbacks"]);
+    base.push(["feedbacks", "To confirm"]);
     return base;
   }, [mode, pmScoped, pendingForMe.length]);
   // Keep the active tab valid when the mode (and so the tab set) changes.
@@ -426,7 +430,7 @@ export default function Dashboard({ me }: { me: Me }) {
       if (filters.owner && t.owner !== filters.owner) return false;
       if (filters.sr && (t.serviceRequest || "") !== filters.sr) return false;
       if (filters.pm) { const p = t.productId ? productById[t.productId] : null; if ((p?.pm || "") !== filters.pm) return false; }
-      if (filters.status) { const e = effectiveStatus(t, asOf || null, activity); if (e.status !== filters.status) return false; }
+      if (filters.status && !matchesStatus(effectiveStatus(t, asOf || null, activity), filters.status)) return false;
       if (filters.q) {
         const h = `${t.title} ${t.owner} ${dispName(t.productId)} ${t.serviceRequest || ""} ${t.blocker || ""}`.toLowerCase();
         if (!h.includes(filters.q.toLowerCase())) return false;
@@ -435,12 +439,23 @@ export default function Dashboard({ me }: { me: Me }) {
     });
   }, [scopedTasks, filters, asOf, activity, dispName]);
 
-  const activeFilterCount = (["team", "product", "owner", "sr", "pm", "status"] as const).filter((k) => !!filters[k]).length;
+  // Filters in use, each shown as a removable tag and counted on the Filters button.
+  const activeFilters: [string, string, () => void][] = (["team", "product", "owner", "sr", "pm", "status"] as const).filter((k) => !!filters[k]).map((k) => {
+    const v = filters[k];
+    const label = k === "team" ? `Team: ${v}`
+      : k === "product" ? `Product: ${dispName(v)}`
+      : k === "owner" ? `Owner: ${v}`
+      : k === "sr" ? `Request: ${v}`
+      : k === "pm" ? `Manager: ${v}`
+      : `Status: ${statusMeta(v).label}`;
+    return [k, label, () => setFilters((f) => ({ ...f, [k]: "" }))];
+  });
+  if (asOf) activeFilters.push(["asof", `As of ${fmtDate(asOf + "T12:00:00")}`, () => setAsOf("")]);
 
   const cmpTasks = useCallback((a: Task, b: Task) => {
     switch (boardSort) {
       case "due": return (a.dueDate || "9999").localeCompare(b.dueDate || "9999");
-      case "status": { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); return ORDER.indexOf(ea.status) - ORDER.indexOf(eb.status) || (a.dueDate || "").localeCompare(b.dueDate || ""); }
+      case "status": { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); return statusRank(ea) - statusRank(eb) || (a.dueDate || "").localeCompare(b.dueDate || ""); }
       case "owner": return (a.owner || "").localeCompare(b.owner || "");
       case "product": return dispName(a.productId).localeCompare(dispName(b.productId));
       case "updated": return (b.updatedAt || "").localeCompare(a.updatedAt || "");
@@ -459,6 +474,14 @@ export default function Dashboard({ me }: { me: Me }) {
     const next = tabDefs[j][0];
     setView(next); setProductBoardId(null);
     requestAnimationFrame(() => document.getElementById(`tab-${next}`)?.focus());
+  }
+
+  // The header's + Task. On a product's board it starts on that product, when
+  // the user may add to it.
+  function addTask() {
+    const p = productBoardId ? productById[productBoardId] : null;
+    const preProduct = p && !p.decommissioned && productWritable(p) ? p.id : null;
+    setTaskModal({ open: true, editing: null, preProduct, ownerCreate: !canWrite });
   }
 
   async function logout() { await api("/api/auth/logout", { method: "POST" }); router.push("/login"); router.refresh(); }
@@ -500,10 +523,10 @@ export default function Dashboard({ me }: { me: Me }) {
     if (asOf) header.push([`VIEW FROM ${fmtDate(asOf + "T12:00:00")} (close of business). Historical, not live`]);
     header.push(["Exported", new Date().toLocaleString(), asOf ? `As of ${asOf}` : "Live"]);
     header.push([]);
-    const rows: unknown[][] = [["Task", "Context", "Product", "Task Owner", "Start date", "Due date", "Status", "Latest update", "Priority", "Team", "Service request", "Blocker", "Created by"]];
+    const rows: unknown[][] = [["Task", "Context", "Product", "Task owner", "Start date", "Due date", "Status", "Latest update", "Priority", "Team", "Service request", "Blocker", "Created by", "Overdue"]];
     visible.slice().sort(cmpTasks).forEach((t) => {
       const e = effectiveStatus(t, asOf || null, activity); const lu = lastUpdateFor(t.id, activity);
-      rows.push([t.title, t.context || "", dispName(t.productId), t.owner, isoToYMD(t.startDate), isoToYMD(t.dueDate), statusMeta(e.status).label, lu ? fmtTs(lu.ts) : "", `Level ${priorityOf(t)}`, t.team, t.serviceRequest || "", t.blocker || "", t.createdBy || ""]);
+      rows.push([t.title, t.context || "", dispName(t.productId), t.owner, isoToYMD(t.startDate), isoToYMD(t.dueDate), statusMeta(e.status).label, lu ? fmtTs(lu.ts) : "", `Level ${priorityOf(t)}`, t.team, t.serviceRequest || "", t.blocker || "", t.createdBy || "", e.overdue ? "Overdue" : ""]);
     });
     downloadCSV(`prodboard${asOf ? "-asof-" + asOf : ""}.csv`, [...header, ...rows]);
   }
@@ -516,6 +539,9 @@ export default function Dashboard({ me }: { me: Me }) {
     downloadCSV(`weekly-report-${range.from}-to-${range.to}.csv`, [...header, ...rows]);
   }
 
+  const boardProduct = productBoardId ? productById[productBoardId] : undefined;
+  const pickSort = (s: string) => { setBoardSort(s); lsSet("pdt_bsort", s); };
+  const pickMyTaskView = (v: "list" | "grid") => { setMyTaskView(v); lsSet("pdt_mtview", v); };
   const drawerTask = drawerTaskId ? tasks.find((t) => t.id === drawerTaskId) || null : null;
   const staging = process.env.NEXT_PUBLIC_APP_ENV === "staging";
 
@@ -532,6 +558,7 @@ export default function Dashboard({ me }: { me: Me }) {
         <div className="spacer" />
         {lastActivity && <div className="lastupd" title={`${eventText(lastActivity)} by ${lastActivity.author}`}><span className="lu-k">Last update</span><span className="lu-v">{relTime(lastActivity.ts)}{lastActivity.author ? ` · ${lastActivity.author}` : ""}</span></div>}
         <button className="presencepill" onClick={() => setPresenceOpen((o) => !o)} title="Who is online" aria-label={`${onlineCount} online. Show who is online`}><span className="live-dot" />{onlineCount}<span className="pp-word"> online</span></button>
+        {(canWrite || canOwnerCreate) && <button type="button" className="btn primary addtask" onClick={addTask}>+ Task</button>}
         <button className="bellbtn" onClick={() => { setNotifOpen((o) => !o); }} title="Notifications" aria-label={`Notifications${notifUnread ? `, ${notifUnread} unread` : ""}`}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
           {notifUnread > 0 ? <span className="bellcount">{notifUnread > 9 ? "9+" : notifUnread}</span> : null}
@@ -605,48 +632,70 @@ export default function Dashboard({ me }: { me: Me }) {
           ))}
         </div>
 
-        <div className="groupbar">
-          <div className="segmented sm">
+        {/* One row of controls for whichever view is showing. */}
+        <div className="ctlrow">
+          <div className="segmented" role="group" aria-label="Products shown">
             <button aria-pressed={!groupMode} onClick={selectMain}>Main</button>
             <button aria-pressed={groupMode} onClick={selectGroups}>Groups</button>
           </div>
-          {groupMode && (
-            <div className="grouppanel">
-              {groups.length === 0 ? (
-                <span className="hint">No groups yet. Create one to view a set of products together.</span>
-              ) : (
-                <div className="grouppills">
-                  {groups.map((g) => (
-                    <button key={g.id} className={`gpill${selectedGroupId === g.id ? " on" : ""}`} onClick={() => pickGroup(g.id)} title={`${groupCounts[g.id] ?? 0} task${(groupCounts[g.id] ?? 0) === 1 ? "" : "s"}`}>
-                      {g.name}<span className="gcount">{groupCounts[g.id] ?? 0}</span>
-                    </button>
-                  ))}
+          {boardProduct ? (
+            <>
+              <button className="btn ghost sm" onClick={() => setProductBoardId(null)}>← {tabDefs.find(([v]) => v === view)?.[1] || "Back"}</button>
+              <div className="pbtitle">Product board: <b>{productDisplay(boardProduct)}</b></div>
+              {boardProduct.decommissioned ? <span className="decbadge" style={{ margin: 0 }}>Decommissioned</span> : null}
+              <span className="grow" />
+              {pbView !== "kanban" && <SortSelect value={boardSort} onChange={pickSort} />}
+              <ViewSwitch value={pbView} onChange={(v) => { setPbView(v); lsSet("pdt_pbview", v); }} />
+              <MoreMenu items={[["Highlight presets", () => setHlPresetsOpen(true)]]} />
+            </>
+          ) : view !== "activity" && view !== "products" && view !== "myproducts" && view !== "feedbacks" ? (
+            <>
+              <input type="search" className="ctlsearch" aria-label="Search tasks" placeholder="Search tasks…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
+              <FilterMenu count={activeFilters.length} canClear={activeFilters.length > 0 || !!filters.q} onClear={() => { setFilters(EMPTY_FILTERS); setAsOf(""); }}>
+                <div className="fpfield"><label htmlFor="flt-team">Team</label><select id="flt-team" value={filters.team} onChange={(e) => setFilters({ ...filters, team: e.target.value })}><option value="">All teams</option>{teamOptions.map((t) => <option key={t} value={t}>{t}</option>)}</select></div>
+                <div className="fpfield"><label htmlFor="flt-product">Product</label><select id="flt-product" value={filters.product} onChange={(e) => setFilters({ ...filters, product: e.target.value })}><option value="">{activeGroup ? "All in group" : "All products"}</option>{[...scopedProducts].sort((a, b) => productOption(a).localeCompare(productOption(b))).map((p) => <option key={p.id} value={p.id}>{productOption(p)}</option>)}</select></div>
+                {!ownerActing && <div className="fpfield"><label htmlFor="flt-owner">Owner</label><select id="flt-owner" value={filters.owner} onChange={(e) => setFilters({ ...filters, owner: e.target.value })}><option value="">All owners</option>{people.map((o) => <option key={o} value={o}>{o}</option>)}</select></div>}
+                <div className="fpfield"><label htmlFor="flt-sr">Service request</label><select id="flt-sr" value={filters.sr} onChange={(e) => setFilters({ ...filters, sr: e.target.value })}><option value="">All requests</option>{srList.map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
+                {!pmScoped && <div className="fpfield"><label htmlFor="flt-pm">Manager</label><select id="flt-pm" value={filters.pm} onChange={(e) => setFilters({ ...filters, pm: e.target.value })}><option value="">All managers</option>{pmList.map((p) => <option key={p} value={p}>{p}</option>)}</select></div>}
+                <div className="fpfield"><label htmlFor="flt-status">Status</label><select id="flt-status" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}><option value="">All statuses</option>{EDIT_STATUSES.map((s) => <option key={s} value={s}>{statusMeta(s).label}</option>)}<option value="OVERDUE">Overdue</option></select></div>
+                <div className="fpfield"><label htmlFor="asof">As of</label><input id="asof" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></div>
+              </FilterMenu>
+              {activeFilters.map(([key, label, clear]) => (
+                <button key={key} type="button" className="ftag" aria-label={`Remove filter ${label}`} title={label} onClick={() => { document.getElementById("filtersbtn")?.focus(); clear(); }}><span className="ftag-t">{label}</span><span aria-hidden="true">✕</span></button>
+              ))}
+              <span className="grow" />
+              {view === "board" && boardView !== "kanban" && <SortSelect value={boardSort} onChange={pickSort} />}
+              {view === "board" && <ViewSwitch value={boardView} onChange={(v) => { setBoardView(v); lsSet("pdt_bview", v); }} />}
+              {(view === "mytasks" || view === "myreviews") && (
+                <div className="segmented" role="group" aria-label="View">
+                  <button aria-pressed={myTaskView === "list"} onClick={() => pickMyTaskView("list")}>List</button>
+                  <button aria-pressed={myTaskView === "grid"} onClick={() => pickMyTaskView("grid")}>Card grid</button>
                 </div>
               )}
-              <span className="grow" />
-              <button className="btn ghost sm" onClick={() => setGroupsModalOpen(true)}>Manage groups</button>
-            </div>
-          )}
+              <MoreMenu items={[
+                ["Export CSV", doExport],
+                ...(isAdmin ? [["Import tasks", () => setTaskImportOpen(true)] as MoreItem] : []),
+                ...(view === "board" ? [["Highlight presets", () => setHlPresetsOpen(true)] as MoreItem] : []),
+                ...(view === "mytasks" && claimable.length > 0 ? [[`Claim tasks (${claimable.length})`, () => setClaimOpen(true)] as MoreItem] : []),
+              ]} />
+            </>
+          ) : null}
         </div>
-
-        {view !== "activity" && view !== "products" && view !== "myproducts" && view !== "feedbacks" && (
-          <div className={`filterrow${filtersOpen ? " open" : ""}`}>
-            <input type="search" aria-label="Search tasks" placeholder="Search tasks…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
-            <button type="button" className="btn sm filtertoggle" aria-expanded={filtersOpen} aria-controls="filterset" onClick={() => setFiltersOpen((o) => !o)}>Filters{activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
-            <div className="filterset" id="filterset">
-            <select value={filters.team} onChange={(e) => setFilters({ ...filters, team: e.target.value })} aria-label="Team"><option value="">All teams</option>{teamOptions.map((t) => <option key={t} value={t}>{t}</option>)}</select>
-            <select value={filters.product} onChange={(e) => setFilters({ ...filters, product: e.target.value })} aria-label="Product"><option value="">{activeGroup ? "All in group" : "All products"}</option>{[...scopedProducts].sort((a, b) => productOption(a).localeCompare(productOption(b))).map((p) => <option key={p.id} value={p.id}>{productOption(p)}</option>)}</select>
-            {!ownerActing && <select value={filters.owner} onChange={(e) => setFilters({ ...filters, owner: e.target.value })} aria-label="Owner"><option value="">All owners</option>{people.map((o) => <option key={o} value={o}>{o}</option>)}</select>}
-            <select value={filters.sr} onChange={(e) => setFilters({ ...filters, sr: e.target.value })} aria-label="Service request"><option value="">All requests</option>{srList.map((s) => <option key={s} value={s}>{s}</option>)}</select>
-            {!pmScoped && <select value={filters.pm} onChange={(e) => setFilters({ ...filters, pm: e.target.value })} aria-label="Manager"><option value="">All managers</option>{pmList.map((p) => <option key={p} value={p}>{p}</option>)}</select>}
-            <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })} aria-label="Status"><option value="">All statuses</option><option value="NOT_STARTED">Not started</option><option value="IN_PROGRESS">In progress</option><option value="BLOCKED">Blocked</option><option value="IN_REVIEW">In review</option><option value="COMPLETE">Complete</option><option value="OVERDUE">Overdue</option></select>
-            <button className="btn ghost sm" onClick={() => setFilters(EMPTY_FILTERS)} disabled={!activeFilterCount}>Clear{activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
+        {groupMode && (
+          <div className="grouppanel">
+            {groups.length === 0 ? (
+              <span className="hint">No groups yet. Create one to view a set of products together.</span>
+            ) : (
+              <div className="grouppills">
+                {groups.map((g) => (
+                  <button key={g.id} className={`gpill${selectedGroupId === g.id ? " on" : ""}`} onClick={() => pickGroup(g.id)} title={`${groupCounts[g.id] ?? 0} task${(groupCounts[g.id] ?? 0) === 1 ? "" : "s"}`}>
+                    {g.name}<span className="gcount">{groupCounts[g.id] ?? 0}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <span className="grow" />
-            <div className="tt"><label htmlFor="asof">As of</label><input id="asof" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></div>
-            </div>
-            <button className="btn sm" onClick={doExport}>Export CSV</button>
-            {isAdmin && <button className="btn sm" onClick={() => setTaskImportOpen(true)}>Import tasks</button>}
-            {(canWrite || canOwnerCreate) && <button className="btn primary sm" onClick={() => setTaskModal({ open: true, editing: null, ownerCreate: !canWrite })}>+ Task</button>}
+            <button className="btn ghost sm" onClick={() => setGroupsModalOpen(true)}>Manage groups</button>
           </div>
         )}
       </nav>
@@ -677,11 +726,11 @@ export default function Dashboard({ me }: { me: Me }) {
           </div>
         )}
         {loading ? <div className="empty"><h3>Loading…</h3></div>
-          : productBoardId ? <ProductBoard product={productById[productBoardId]} tasks={tasks.filter((t) => t.productId === productBoardId)} asOf={asOf} activity={activity} pbView={pbView} setPbView={(v) => { setPbView(v); lsSet("pdt_pbview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={productWritable(productById[productBoardId])} canMoveTask={taskWritable} onBack={() => setProductBoardId(null)} onOpenTask={setDrawerTaskId} onAdd={() => setTaskModal({ open: true, editing: null, preProduct: productBoardId })} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
-          : view === "board" ? <Board tasks={visible.filter((t) => !t.pending)} allCount={scopedTasks.filter((t) => !t.pending).length} asOf={asOf} activity={activity} boardView={boardView} setBoardView={(v) => { setBoardView(v); lsSet("pdt_bview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={taskWritable} onOpenTask={setDrawerTaskId} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
+          : productBoardId ? <ProductBoard product={productById[productBoardId]} tasks={tasks.filter((t) => t.productId === productBoardId)} asOf={asOf} activity={activity} pbView={pbView} cmpTasks={cmpTasks} dispName={dispName} canWrite={productWritable(productById[productBoardId])} canMoveTask={taskWritable} onBack={() => setProductBoardId(null)} onOpenTask={setDrawerTaskId} onMove={moveStatus} />
+          : view === "board" ? <Board tasks={visible.filter((t) => !t.pending)} allCount={scopedTasks.filter((t) => !t.pending).length} asOf={asOf} activity={activity} boardView={boardView} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={taskWritable} onOpenTask={setDrawerTaskId} onMove={moveStatus} />
           : view === "products" || view === "myproducts" ? <ProductsView products={view === "myproducts" ? myProducts : scopedProducts} tasks={scopedTasks} layout={productLayout} setLayout={(l) => { setProductLayout(l); lsSet("pdt_plo", l); }} sort={productSort} setSort={(s) => { setProductSort(s); lsSet("pdt_psort", s); }} query={productQuery} setQuery={setProductQuery} showDecom={showDecom} setShowDecom={setShowDecom} canWrite={canWrite} canWriteProduct={productWritable} isAdmin={isAdmin} onCreate={() => setProdCreateOpen(true)} onImport={() => setImportOpen(true)} onSettings={setProdSettings} onDetail={setDetailProduct} onAdd={(pid) => setTaskModal({ open: true, editing: null, preProduct: pid })} onDecom={requestDecom} />
-          : view === "mytasks" ? <MyTasksView tasks={visible.filter((t) => t.ownerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} setTview={(v) => { setMyTaskView(v); lsSet("pdt_mtview", v); }} onOpenTask={setDrawerTaskId} claimableCount={claimable.length} onClaim={() => setClaimOpen(true)} />
-          : view === "myreviews" ? <MyReviewsView tasks={visible.filter((t) => t.reviewerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} setTview={(v) => { setMyTaskView(v); lsSet("pdt_mtview", v); }} onOpenTask={setDrawerTaskId} />
+          : view === "mytasks" ? <MyTasksView tasks={visible.filter((t) => t.ownerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} onOpenTask={setDrawerTaskId} claimableCount={claimable.length} onClaim={() => setClaimOpen(true)} />
+          : view === "myreviews" ? <MyReviewsView tasks={visible.filter((t) => t.reviewerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} onOpenTask={setDrawerTaskId} />
           : view === "sheet" ? <Sheet tasks={visible.filter((t) => !t.pending)} asOf={asOf} activity={activity} dispName={dispName} onOpenTask={setDrawerTaskId} />
           : view === "approvals" ? <ApprovalsView tasks={pendingForMe} activity={activity} dispName={dispName} onOpenTask={setDrawerTaskId} />
           : view === "feedbacks" ? <FeedbacksView tasks={scopedTasks.filter((t) => t.ownerDoneAt && !t.pending)} activity={activity} dispName={dispName} onOpenTask={setDrawerTaskId} />
@@ -806,27 +855,25 @@ function timelineText(t: Task): string {
   if (start && due) return start !== due ? `${start} to ${due}` : due;
   return due || start;
 }
-function cardMeta(t: Task, dispName: (id: string | null) => string, overdue: boolean) {
+// What every card shows under its title: owner and due date, plus the product
+// (unless the board is for one product) and a one-line blocker when there is one.
+// Team, service request and start date are in the task panel.
+function CardMeta({ t, e, product }: { t: Task; e: Effective; product?: string }) {
   return (
     <>
       <div className="meta">
-        <span>{dispName(t.productId)}</span>
-        <span className="who">{t.owner || "-"}</span>
-        <span>{t.team}</span>
-        {t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : null}
+        {product ? <span>{product}</span> : null}
+        <span className="who">{t.owner || "No owner"}</span>
+        <span className={`tnum due${e.overdue ? " late" : ""}`}>{t.dueDate ? `Due ${fmtDate(t.dueDate)}` : "No due date"}</span>
       </div>
-      <div className="meta">
-        <span>Timeline:</span>
-        <span className="tnum" style={overdue ? { color: "color-mix(in srgb, var(--s-overdue) 80%, var(--fg))", fontWeight: 600 } : undefined}>{timelineText(t)}</span>
-      </div>
-      {t.blocker ? <div className="meta"><span style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</span></div> : null}
+      {t.blocker ? <div className="meta oneline" title={t.blocker}><BlockerNote text={t.blocker} /></div> : null}
     </>
   );
 }
 
 function ViewSwitch({ value, onChange }: { value: BoardView; onChange: (v: BoardView) => void }) {
   return (
-    <div className="segmented">
+    <div className="segmented" role="group" aria-label="View">
       <button data-on={value === "kanban"} aria-pressed={value === "kanban"} onClick={() => onChange("kanban")}>Kanban</button>
       <button aria-pressed={value === "list"} onClick={() => onChange("list")}>List</button>
       <button aria-pressed={value === "grid"} onClick={() => onChange("grid")}>Card grid</button>
@@ -861,25 +908,75 @@ function ViewMenu({ value, onChange }: { value: "cards" | "list"; onChange: (v: 
     </div>
   );
 }
+// Close a small panel on a click outside it.
+function useOutsideClose(ref: React.RefObject<HTMLElement>, open: boolean, close: () => void) {
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) close(); };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  });
+}
+// The Filters button and its panel. DialogManager gives the panel Escape, focus
+// in, focus trap and focus return.
+function FilterMenu({ count, canClear, onClear, children }: { count: number; canClear: boolean; onClear: () => void; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useOutsideClose(ref, open, () => setOpen(false));
+  return (
+    <div className="filtermenu" ref={ref}>
+      <button type="button" id="filtersbtn" className="btn sm" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}>Filters{count ? ` (${count})` : ""} <span className="caret" aria-hidden="true">▾</span></button>
+      {open && (
+        <div className="filterpanel" role="dialog" aria-label="Filters">
+          <div className="fphead"><b>Filters</b><button type="button" className="iconbtn" aria-label="Close" onClick={() => setOpen(false)}>✕</button></div>
+          <div className="fpgrid">{children}</div>
+          <div className="fpfoot"><button type="button" className="btn sm" onClick={onClear} disabled={!canClear}>Clear</button></div>
+        </div>
+      )}
+    </div>
+  );
+}
+// Less used actions for the current view, behind one More button.
+type MoreItem = [string, () => void];
+function MoreMenu({ items }: { items: MoreItem[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  useOutsideClose(ref, open, () => setOpen(false));
+  return (
+    <div className="viewmenu" ref={ref}
+      onKeyDown={(e) => { if (open && e.key === "Escape") { e.preventDefault(); setOpen(false); btn.current?.focus(); } }}
+      onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false); }}>
+      <button type="button" ref={btn} className="btn sm viewbtn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>More <span className="caret" aria-hidden="true">▾</span></button>
+      {open && (
+        <div className="viewpop">
+          {/* Focus goes back to More first, so a dialog opened here returns to it. */}
+          {items.map(([label, run]) => <button key={label} type="button" onClick={() => { btn.current?.focus(); setOpen(false); run(); }}>{label}</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
 function SortSelect({ value, onChange }: { value: string; onChange: (s: string) => void }) {
   return (
     <>
       <label className="hint" htmlFor="bsort">Sort</label>
-      <select id="bsort" value={value} onChange={(e) => onChange(e.target.value)} style={{ padding: "6px 9px", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", background: "var(--surface)" }}>
+      <select id="bsort" value={value} onChange={(e) => onChange(e.target.value)}>
         {BSORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
     </>
   );
 }
 
-function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, canWrite, canMoveTask, onOpenTask, onMove }: {
-  tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void;
+function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, showProduct = true, canWrite, canMoveTask, onOpenTask, onMove }: {
+  tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; showProduct?: boolean; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void;
 }) {
   const hl = useHl();
   const [over, setOver] = useState<string | null>(null);
   const drag = useRef<string | null>(null);
   const groups: Record<string, Task[]> = {}; REAL.forEach((s) => (groups[s] = []));
-  tasks.forEach((t) => { (groups[t.status] = groups[t.status] || []).push(t); });
+  // Columns follow the status on the day shown, so an "As of" board is true to that date.
+  tasks.forEach((t) => { const s = effectiveStatus(t, asOf || null, activity).status; (groups[s] = groups[s] || []).push(t); });
   const canDrag = canWrite && !asOf;
   return (
     <div className="board">
@@ -896,14 +993,14 @@ function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, canWrite, canM
                 const e = effectiveStatus(t, asOf || null, activity);
                 const c = hl.color(t.id);
                 return (
-                  <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}`} draggable={canDrag && (!canMoveTask || canMoveTask(t))}
-                    style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${e.overdue ? "--s-overdue" : statusMeta(t.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }}
+                  <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} draggable={canDrag && (!canMoveTask || canMoveTask(t))}
+                    style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { ["--hl" as string]: c } : {}) }}
                     onDragStart={(ev) => { drag.current = t.id; try { ev.dataTransfer.setData("text/plain", t.id); ev.dataTransfer.effectAllowed = "move"; } catch {} }}
                     onDragEnd={() => { drag.current = null; }}
                     onClick={() => onOpenTask(t.id)}>
-                    <div className="tt-row"><button type="button" className="title cardopen">{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+                    <div className="tt-row"><button type="button" className="title cardopen" title={t.title}>{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
                     {e.overdue ? <div style={{ marginTop: 6 }}><Chip status="OVERDUE" /></div> : null}
-                    {cardMeta(t, dispName, e.overdue)}
+                    <CardMeta t={t} e={e} product={showProduct ? dispName(t.productId) : undefined} />
                   </div>
                 );
               })}
@@ -930,16 +1027,16 @@ function newLevel(createdAt?: string): number {
   return 1 - age / NEW_WINDOW_MS;
 }
 
-function GridBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; onOpenTask: (id: string) => void; }) {
+function GridBoard({ tasks, activity, asOf, cmpTasks, dispName, showProduct = true, onOpenTask }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; showProduct?: boolean; onOpenTask: (id: string) => void; }) {
   const hl = useHl();
   const arr = [...tasks].sort(cmpTasks);
   return (
     <div className="board-grid">
       {arr.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const c = hl.color(t.id); return (
-        <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
-          <div className="tt-row"><button type="button" className="title cardopen">{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
-          <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}><Chip status={e.status} />{t.pending ? <span className="awaitpill">Pending</span> : null}</div>
-          {cardMeta(t, dispName, e.overdue)}
+        <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
+          <div className="tt-row"><button type="button" className="title cardopen" title={t.title}>{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+          <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}><StatusChips e={e} />{t.pending ? <span className="awaitpill">Pending</span> : null}</div>
+          <CardMeta t={t} e={e} product={showProduct ? dispName(t.productId) : undefined} />
         </div>
       ); })}
     </div>
@@ -955,12 +1052,12 @@ function ListBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { 
         <thead><tr><th><span className="sr-only">Highlight</span></th><th>Pri</th><th>Task</th><th>Product</th><th>Owner</th><th>Team</th><th>Status</th><th>Timeline</th><th>Request</th><th>Last update</th></tr></thead>
         <tbody>
           {arr.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const lu = lastUpdateFor(t.id, activity); const c = hl.color(t.id); return (
-            <tr key={t.id} className={`rowbtn${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
-              <td><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></td>
+            <tr key={t.id} className={`rowbtn${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
+              <td><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></td>
               <td><PrBadge t={t} /></td>
-              <td><div className="title"><button type="button" className="cardopen">{t.title}</button>{t.pending ? <span className="awaitpill" style={{ marginLeft: 6 }}>Pending</span> : null}</div>{t.blocker ? <div className="hint" style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</div> : null}</td>
+              <td><div className="title"><button type="button" className="cardopen">{t.title}</button>{t.pending ? <span className="awaitpill" style={{ marginLeft: 6 }}>Pending</span> : null}</div>{t.blocker ? <div className="hint"><BlockerNote text={t.blocker} /></div> : null}</td>
               <td>{dispName(t.productId)}</td><td>{t.owner || "-"}</td><td>{t.team}</td>
-              <td><Chip status={e.status} /></td>
+              <td><StatusChips e={e} /></td>
               <td className={`tnum due ${e.overdue ? "late" : ""}`}>{timelineText(t)}</td>
               <td>{t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : <span className="hint">-</span>}</td>
               <td className="hint tnum">{lu ? relTime(lu.ts) : "-"}</td>
@@ -972,16 +1069,10 @@ function ListBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { 
   );
 }
 
-function Board(props: { tasks: Task[]; allCount: number; asOf: string; activity: Activity[]; boardView: BoardView; setBoardView: (v: BoardView) => void; boardSort: string; setBoardSort: (s: string) => void; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void; onHlPresets: () => void; }) {
-  const { tasks, allCount, asOf, activity, boardView, setBoardView, boardSort, setBoardSort, cmpTasks, dispName, canWrite, canMoveTask, onOpenTask, onMove, onHlPresets } = props;
+function Board(props: { tasks: Task[]; allCount: number; asOf: string; activity: Activity[]; boardView: BoardView; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void; }) {
+  const { tasks, allCount, asOf, activity, boardView, cmpTasks, dispName, canWrite, canMoveTask, onOpenTask, onMove } = props;
   return (
     <>
-      <div className="pbbar">
-        <ViewSwitch value={boardView} onChange={setBoardView} />
-        {boardView !== "kanban" && <SortSelect value={boardSort} onChange={setBoardSort} />}
-        <span className="grow" />
-        <HighlightPresetButton onClick={onHlPresets} />
-      </div>
       {!tasks.length ? (
         <div className="empty"><h3>{allCount ? "No tasks match these filters" : "No tasks yet"}</h3><p>{allCount ? "Adjust or clear the filters to see more." : canWrite ? "Add the first deliverable with + Task." : "Nothing has been added yet."}</p></div>
       ) : boardView === "kanban" ? <KanbanBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={canMoveTask} onOpenTask={onOpenTask} onMove={onMove} />
@@ -991,24 +1082,15 @@ function Board(props: { tasks: Task[]; allCount: number; asOf: string; activity:
   );
 }
 
-function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; activity: Activity[]; pbView: BoardView; setPbView: (v: BoardView) => void; boardSort: string; setBoardSort: (s: string) => void; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onBack: () => void; onOpenTask: (id: string) => void; onAdd: () => void; onMove: (id: string, ns: StatusKey) => void; onHlPresets: () => void; }) {
-  const { product, tasks, asOf, activity, pbView, setPbView, boardSort, setBoardSort, cmpTasks, dispName, canWrite, canMoveTask, onBack, onOpenTask, onAdd, onMove, onHlPresets } = props;
+function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; activity: Activity[]; pbView: BoardView; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onBack: () => void; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void; }) {
+  const { product, tasks, asOf, activity, pbView, cmpTasks, dispName, canWrite, canMoveTask, onBack, onOpenTask, onMove } = props;
   if (!product) { onBack(); return null; }
   return (
     <>
-      <div className="pbbar">
-        <button className="btn ghost sm" onClick={onBack}>← Main Board</button>
-        <div className="pbtitle">Product Board: <b>{productDisplay(product)}</b></div>
-        <span className="grow" />
-        <ViewSwitch value={pbView} onChange={setPbView} />
-        {pbView !== "kanban" && <SortSelect value={boardSort} onChange={setBoardSort} />}
-        <HighlightPresetButton onClick={onHlPresets} />
-        {product.decommissioned ? <span className="decbadge" style={{ margin: 0 }}>Decommissioned</span> : canWrite ? <button className="btn primary sm" onClick={onAdd}>+ Task</button> : null}
-      </div>
       {!tasks.length ? (
-        <div className="empty"><h3>No tasks in this product</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with + Task. It also appears on the Main Board."}</p></div>
-      ) : pbView === "kanban" ? <KanbanBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={canMoveTask} onOpenTask={onOpenTask} onMove={onMove} />
-        : pbView === "grid" ? <GridBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />
+        <div className="empty"><h3>No tasks in this product</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with + Task. It also appears on the Board."}</p></div>
+      ) : pbView === "kanban" ? <KanbanBoard showProduct={false} tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={canMoveTask} onOpenTask={onOpenTask} onMove={onMove} />
+        : pbView === "grid" ? <GridBoard showProduct={false} tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />
         : <ListBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />}
     </>
   );
@@ -1018,18 +1100,18 @@ function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; a
 function Sheet({ tasks, asOf, activity, dispName, onOpenTask }: { tasks: Task[]; asOf: string; activity: Activity[]; dispName: (id: string | null) => string; onOpenTask: (id: string) => void; }) {
   const hl = useHl();
   if (!tasks.length) return <div className="empty"><h3>No tasks to show</h3></div>;
-  const sorted = [...tasks].sort((a, b) => { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); const i = ORDER.indexOf(ea.status) - ORDER.indexOf(eb.status); return i || (a.dueDate || "").localeCompare(b.dueDate || ""); });
+  const sorted = [...tasks].sort((a, b) => { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); const i = statusRank(ea) - statusRank(eb); return i || (a.dueDate || "").localeCompare(b.dueDate || ""); });
   return (
     <div className="sheetwrap">
       <table className="sheet">
         <thead><tr><th><span className="sr-only">Highlight</span></th><th>Task</th><th>Product</th><th>Team</th><th>Owner</th><th>Status</th><th>Timeline</th><th>Request</th><th>Last update</th></tr></thead>
         <tbody>
           {sorted.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const lu = lastUpdateFor(t.id, activity); const c = hl.color(t.id); return (
-            <tr key={t.id} className={`rowbtn${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
-              <td><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></td>
-              <td><div className="title"><button type="button" className="cardopen">{t.title}</button></div>{t.blocker ? <div className="hint" style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</div> : null}</td>
+            <tr key={t.id} className={`rowbtn${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
+              <td><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></td>
+              <td><div className="title"><button type="button" className="cardopen">{t.title}</button></div>{t.blocker ? <div className="hint"><BlockerNote text={t.blocker} /></div> : null}</td>
               <td>{dispName(t.productId)}</td><td>{t.team}</td><td>{t.owner || "-"}</td>
-              <td><Chip status={e.status} /></td>
+              <td><StatusChips e={e} /></td>
               <td className={`tnum due ${e.overdue ? "late" : ""}`}>{timelineText(t)}</td>
               <td>{t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : <span className="hint">-</span>}</td>
               <td className="hint tnum">{lu ? relTime(lu.ts) : "-"}</td>
@@ -1041,18 +1123,10 @@ function Sheet({ tasks, asOf, activity, dispName, onOpenTask }: { tasks: Task[];
   );
 }
 
-// ---------------- My Tasks (owner persona) ----------------
-function MyTasksView({ tasks, activity, asOf, cmpTasks, dispName, tview, setTview, onOpenTask, claimableCount, onClaim }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; tview: "list" | "grid"; setTview: (v: "list" | "grid") => void; onOpenTask: (id: string) => void; claimableCount: number; onClaim: () => void; }) {
+// ---------------- My tasks (owner persona) ----------------
+function MyTasksView({ tasks, activity, asOf, cmpTasks, dispName, tview, onOpenTask, claimableCount, onClaim }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; tview: "list" | "grid"; onOpenTask: (id: string) => void; claimableCount: number; onClaim: () => void; }) {
   return (
     <>
-      <div className="pbbar">
-        <div className="segmented sm">
-          <button aria-pressed={tview === "list"} onClick={() => setTview("list")}>List</button>
-          <button aria-pressed={tview === "grid"} onClick={() => setTview("grid")}>Card grid</button>
-        </div>
-        <span className="grow" />
-        {claimableCount > 0 ? <button className="btn ghost sm" onClick={onClaim}>Claim tasks ({claimableCount})</button> : null}
-      </div>
       {claimableCount > 0 ? <div className="claimbanner">Some tasks may be assigned to you under a different name. <button className="linklike" onClick={onClaim}>Review and claim them</button>.</div> : null}
       {!tasks.length ? (
         <div className="empty"><h3>No tasks linked to you yet</h3><p>{claimableCount > 0 ? "Claim the tasks assigned to you to see them here." : "Tasks you own will appear here once a PM assigns them to you."}</p></div>
@@ -1065,17 +1139,10 @@ function MyTasksView({ tasks, activity, asOf, cmpTasks, dispName, tview, setTvie
   );
 }
 
-// ---------------- My Reviews (reviewer persona) ----------------
-function MyReviewsView({ tasks, activity, asOf, cmpTasks, dispName, tview, setTview, onOpenTask }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; tview: "list" | "grid"; setTview: (v: "list" | "grid") => void; onOpenTask: (id: string) => void; }) {
+// ---------------- My reviews (reviewer persona) ----------------
+function MyReviewsView({ tasks, activity, asOf, cmpTasks, dispName, tview, onOpenTask }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; tview: "list" | "grid"; onOpenTask: (id: string) => void; }) {
   return (
     <>
-      <div className="pbbar">
-        <div className="segmented sm">
-          <button aria-pressed={tview === "list"} onClick={() => setTview("list")}>List</button>
-          <button aria-pressed={tview === "grid"} onClick={() => setTview("grid")}>Card grid</button>
-        </div>
-        <span className="grow" />
-      </div>
       {!tasks.length ? (
         <div className="empty"><h3>Nothing to review yet</h3><p>Tasks where you are named the reviewer will appear here, and you will be notified when one is ready for review.</p></div>
       ) : tview === "grid" ? (
@@ -1142,7 +1209,7 @@ function Report({ tasks, activity, dispName, range, setRange, eventText }: { tas
   const completed = new Set(moved.filter((a) => (a.type === "status" || a.type === "created") && a.toStatus === "COMPLETE").map((a) => a.taskId)).size;
   const createdN = moved.filter((a) => a.type === "created").length;
   const touched = new Set(moved.map((a) => a.taskId));
-  const overdueEnd = tasks.filter((t) => t.status !== "COMPLETE" && isoToYMD(t.dueDate) && isoToYMD(t.dueDate) < range.to).length;
+  const overdueEnd = overdueAt(tasks, range.to, activity);
   const byEntity: Record<string, Record<string, Activity[]>> = {};
   moved.forEach((a) => { const t = tasks.find((x) => x.id === a.taskId); const sr = t?.serviceRequest || "General / no request"; const prod = dispName(t?.productId ?? null); byEntity[sr] = byEntity[sr] || {}; byEntity[sr][prod] = byEntity[sr][prod] || []; byEntity[sr][prod].push(a); });
   return (
@@ -1252,7 +1319,7 @@ function ProductsView(props: { products: Product[]; tasks: Task[]; layout: "card
   const canP = (p: Product) => (canWriteProduct ? canWriteProduct(p) : canWrite);
   const actions = (p: Product) => (
     <>
-      {!p.decommissioned && canP(p) && <button className="btn primary sm" onClick={() => onAdd(p.id)}>+ Task</button>}
+      {!p.decommissioned && canP(p) && <button className="btn sm" onClick={() => onAdd(p.id)}>+ Task</button>}
       {canP(p) && <button className="btn sm" onClick={() => onSettings(p.id)}>Settings</button>}
       {canP(p) && <button className="btn ghost sm" onClick={() => onDecom(p.id)}>{p.decommissioned ? "Recommission" : "Decommission"}</button>}
     </>
@@ -1260,7 +1327,7 @@ function ProductsView(props: { products: Product[]; tasks: Task[]; layout: "card
   return (
     <>
       <div className="pbar">
-        {canWrite && <button className="btn primary sm" onClick={onCreate}>+ Product</button>}
+        {canWrite && <button className="btn sm" onClick={onCreate}>+ Product</button>}
         {isAdmin && <button className="btn sm" onClick={onImport}>Import</button>}
         <input type="search" aria-label="Filter products" placeholder="Filter products…" value={query} onChange={(e) => setQuery(e.target.value)} style={{ padding: "6px 9px", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", background: "var(--surface)", minWidth: 120 }} />
         <label className="hint" htmlFor="psort">Sort</label>
@@ -1301,7 +1368,7 @@ function ProductsView(props: { products: Product[]; tasks: Task[]; layout: "card
 
 function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOpenTask, onBoard, onAdd, onSettings }: { product: Product; tasks: Task[]; activity: Activity[]; asOf: string; canWrite: boolean; onClose: () => void; onOpenTask: (id: string) => void; onBoard: () => void; onAdd: () => void; onSettings: () => void; }) {
   const hl = useHl();
-  const list = [...tasks].sort((a, b) => { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); return ORDER.indexOf(ea.status) - ORDER.indexOf(eb.status) || (a.dueDate || "").localeCompare(b.dueDate || ""); });
+  const list = [...tasks].sort((a, b) => { const ea = effectiveStatus(a, asOf || null, activity), eb = effectiveStatus(b, asOf || null, activity); return statusRank(ea) - statusRank(eb) || (a.dueDate || "").localeCompare(b.dueDate || ""); });
   return (
     <>
       <div className="scrim" onClick={onClose} />
@@ -1320,14 +1387,15 @@ function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOp
             {canWrite && <button className="btn sm" onClick={onSettings}>Settings</button>}
           </div>
           {!list.length ? (
-            <div className="empty" style={{ padding: "30px 10px" }}><h3>No tasks under this product yet</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with the button above. It shows on the Main Board too."}</p></div>
+            <div className="empty" style={{ padding: "30px 10px" }}><h3>No tasks under this product yet</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with the button above. It shows on the Board too."}</p></div>
           ) : (
             <div className="pdlist">
               {list.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const c = hl.color(t.id); return (
-                <button key={t.id} className={`pdtask${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
-                  <div className="pdtask-top"><span className="title">{t.title}</span><span className="tt-actions"><Chip status={e.status} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+                <button key={t.id} className={`pdtask${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
+                  <div className="pdtask-top"><span className="title" title={t.title}>{t.title}</span><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+                  <div style={{ marginTop: 6 }}><StatusChips e={e} /></div>
                   {t.context ? <div className="ctxpreview">{t.context}</div> : null}
-                  <div className="meta"><span className="who">{t.owner || "-"}</span><span>{t.team}</span><span className="tnum"><span>Timeline:</span> {timelineText(t)}</span>{t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : null}</div>
+                  <CardMeta t={t} e={e} />
                 </button>
               ); })}
             </div>
@@ -1339,6 +1407,8 @@ function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOp
 }
 
 // ---------------- Task modal ----------------
+// Past this many characters a new task's title no longer fits a card's two lines.
+const LONG_TITLE = 70;
 function TaskModal({ editing, preProduct, preStatus, products, teamOptions, people, registered, srList, tasks, members = [], isAdmin = false, ownerMode = false, meName = "", pickProducts, involvedIds, onClose, onAddTeam, onSaved }: {
   editing: Task | null; preProduct: string | null; preStatus: StatusKey | null; products: Product[]; teamOptions: string[]; people: string[]; registered: Set<string>; srList: string[]; tasks: Task[]; members?: PresenceMember[]; isAdmin?: boolean;
   ownerMode?: boolean; meName?: string; pickProducts?: Product[]; involvedIds?: Set<string>;
@@ -1388,6 +1458,7 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
     return () => { el.removeAttribute("aria-invalid"); el.removeAttribute("aria-describedby"); };
   }, [errField]);
   const [confirmExit, setConfirmExit] = useState(false);
+  const longTitle = !editing && title.trim().length > LONG_TITLE;
 
   // Owner choices: people with an account first, then names typed on tasks that
   // have no account yet. A name linked from the picker counts as on ProdBoard.
@@ -1442,7 +1513,9 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
             {srMode === "new" && <div style={{ marginTop: 8 }}><input value={srNew} onChange={(e) => setSrNew(e.target.value)} placeholder="e.g. SR-120 New service request" /></div>}
             <div className="hint" style={{ marginTop: 4 }}>A request can have several tasks. Group them under the same request.</div>
           </div>
-          <div className="field req"><label htmlFor="fld-task-outcome">Task (outcome)</label><input id="fld-task-outcome" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Ship USSD airtime purchase flow" /></div>
+          <div className="field req"><label htmlFor="fld-task-outcome">Task (outcome)</label><input id="fld-task-outcome" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Ship USSD airtime purchase flow" aria-describedby={longTitle ? "tm-longtitle" : undefined} />
+            <div role="status">{longTitle ? <div className="hint" id="tm-longtitle" style={{ marginTop: 4 }}>This is a long title, and cards show only two lines. Consider moving the detail to Context below.</div> : null}</div>
+          </div>
           <div className="field"><label htmlFor="fld-context-optional">Context (optional)</label><textarea id="fld-context-optional" value={context} onChange={(e) => setContext(e.target.value)} rows={3} placeholder="A short intro so stakeholders understand what this task is about and why it matters" /></div>
           <div className="field req"><label htmlFor="fld-product">Product</label><select id="fld-product" value={productId} disabled={lockProduct} onChange={(e) => setProductId(e.target.value)}>{liveProducts.length ? [...liveProducts].sort((a, b) => productOption(a).localeCompare(productOption(b))).map((p) => <option key={p.id} value={p.id}>{productOption(p)}</option>) : <option value="">No products yet</option>}</select>
             {ownerMode ? (involvedIds && productId && involvedIds.has(productId)
@@ -1495,7 +1568,7 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
                 : <div className="ownerbadge off">Not on ProdBoard yet · invite them so they can review it</div>
             ) : null}
             {reviewerSel === "__new__" && <div style={{ marginTop: 6 }}><input value={reviewerNew} onChange={(e) => setReviewerNew(e.target.value)} placeholder="New reviewer name" /></div>}
-            <div className="hint" style={{ marginTop: 4 }}>A reviewer sees this task in My Reviews, can post review notes, and is notified when it is ready for review. Links to their account automatically once they are on ProdBoard.</div>
+            <div className="hint" style={{ marginTop: 4 }}>A reviewer sees this task in My reviews, can post review notes, and is notified when it is ready for review. Links to their account automatically once they are on ProdBoard.</div>
           </div>
           <div className="two">
             <div className={status !== "NOT_STARTED" ? "field req" : "field"}><label htmlFor="fld-start-date">Start date{status === "NOT_STARTED" ? <span className="hint"> (optional)</span> : null}</label><input id="fld-start-date" type="date" value={start} onChange={(e) => setStart(e.target.value)} /></div>
@@ -1591,7 +1664,7 @@ function OwnerPicker({ initialTab, current, onClose, onPick, onLinked }: {
           {err && <div className="err" role="alert" style={{ marginBottom: 8 }}>{err}</div>}
           {loadErr ? <div className="err" role="alert">{loadErr}</div> : !dir ? <div className="hint">Loading people…</div> : tab === "members" ? (
             <>
-              <div className="hint" style={{ marginBottom: 6 }}>People with a ProdBoard account in your organization. The task shows up in their My Tasks.</div>
+              <div className="hint" style={{ marginBottom: 6 }}>People with a ProdBoard account in your organization. The task shows up in their My tasks.</div>
               {members.length === 0 ? (
                 <div className="hint" style={{ padding: 10 }}>No one matches. <button type="button" className="linkbtn" onClick={() => { setNewName(q); setTab("new"); }}>Add “{q || "a new name"}” instead</button></div>
               ) : (
@@ -1736,7 +1809,7 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
       <div className="drawer open" role="dialog" aria-modal="true">
         <div className="dhead"><h2>{task.title}</h2><button className="iconbtn" onClick={requestClose} aria-label="Close">✕</button></div>
         <div className="dbody">
-          <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}><Chip status={e.status} />{task.pending ? <span className="awaitpill">Pending approval</span> : null}{awaiting ? <span className="awaitpill">Awaiting confirmation{task.ownerDoneBy ? ` · ${task.ownerDoneBy}` : ""}</span> : null}{asOf ? <span className="hint">as of {fmtDate(asOf + "T12:00:00")}</span> : null}</div>
+          <div style={{ marginBottom: 12, display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}><StatusChips e={e} />{task.pending ? <span className="awaitpill">Pending approval</span> : null}{awaiting ? <span className="awaitpill">Awaiting confirmation{task.ownerDoneBy ? ` · ${task.ownerDoneBy}` : ""}</span> : null}{asOf ? <span className="hint">as of {fmtDate(asOf + "T12:00:00")}</span> : null}</div>
           {canWrite && task.pending && (
             <div className="confirmbox-inline">
               <div style={{ fontWeight: 600, marginBottom: 2 }}>New task awaiting your approval</div>
@@ -1783,7 +1856,7 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
             <span className="k">Start</span><span className="v tnum">{fmtDate(task.startDate)}</span>
             <span className="k">Due</span><span className="v tnum" style={e.overdue ? { color: "color-mix(in srgb, var(--s-overdue) 80%, var(--fg))", fontWeight: 600 } : undefined}>{fmtDate(task.dueDate)}</span>
             {task.serviceRequest ? <><span className="k">Request</span><span className="v"><span className="sr">{task.serviceRequest}</span></span></> : null}
-            {task.blocker ? <><span className="k">Blocker</span><span className="v" style={{ color: "var(--s-overdue)" }}>{task.blocker}</span></> : null}
+            {task.blocker ? <><span className="k">Blocker</span><span className="v"><BlockerNote text={task.blocker} /></span></> : null}
             <span className="k">Created by</span><span className="v">{task.createdBy || "-"} <span className="hint">{task.createdAt ? fmtTs(task.createdAt) : ""}</span></span>
           </div>
           {!asOf && <RequestUpdateBox task={task} onSent={onPosted} />}
@@ -1818,7 +1891,7 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
                 </select>
                 <button className="btn sm" onClick={assignOwner} disabled={busy || !assignTo}>Link</button>
               </div>
-              <div className="hint" style={{ marginTop: 4 }}>Owner typed as “{task.owner}”. Link it to the right account so they get this in My Tasks.</div>
+              <div className="hint" style={{ marginTop: 4 }}>Owner typed as “{task.owner}”. Link it to the right account so they get this in My tasks.</div>
             </div>
           )}
           {canWrite && (
@@ -2526,20 +2599,12 @@ function GroupsModal({ groups, products, tasks, onClose, onChanged, onActivate, 
 }
 
 // ---------------- Highlights & presence ----------------
-function HighlightDot({ color, onClick }: { color?: string; onClick: (e: React.MouseEvent) => void }) {
+function HighlightDot({ color, name, onClick }: { color?: string; name?: string; onClick: (e: React.MouseEvent) => void }) {
   return (
-    <button type="button" className="hldot" aria-label={color ? "Change highlight" : "Highlight task"} title="Highlight"
+    <button type="button" className={`hldot${color ? " on" : ""}`} aria-label={color ? `Highlighted${name ? `: ${name}` : ""}. Change highlight` : "Highlight task"} title={color && name ? `Highlight: ${name}` : "Highlight"}
       onClick={(e) => { e.stopPropagation(); onClick(e); }}
-      style={color ? { background: color, borderColor: color } : undefined}>
+      style={color ? { ["--hl" as string]: color } : undefined}>
       {!color && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h16" /><path d="M14 4l6 6-9 9H5v-6z" /></svg>}
-    </button>
-  );
-}
-function HighlightPresetButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button type="button" className="btn ghost sm" onClick={onClick} title="Highlight presets" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h16" /><path d="M14 4l6 6-9 9H5v-6z" /></svg>
-      Highlight
     </button>
   );
 }
@@ -2635,7 +2700,7 @@ function NotificationPanel({ items, unread, onOpenItem, onMarkAll, onSettings, o
   );
 }
 
-// ---------------- Owner Feedbacks (PM) ----------------
+// ---------------- To confirm (PM) ----------------
 function FeedbacksView({ tasks, activity, dispName, onOpenTask }: { tasks: Task[]; activity: Activity[]; dispName: (id: string | null) => string; onOpenTask: (id: string) => void; }) {
   const list = [...tasks].sort((a, b) => (b.ownerDoneAt || "").localeCompare(a.ownerDoneAt || ""));
   return (
