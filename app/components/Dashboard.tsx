@@ -663,8 +663,9 @@ export default function Dashboard({ me }: { me: Me }) {
   // Quieter details that used to sit in the header.
   const navFoot = (
     <>
-      <button type="button" className="navitem navonline" data-tip={`${onlineCount} online`} onClick={() => { setNavPanel(false); setPresenceOpen((o) => !o); }}>
-        <span className="navdot"><span className="live-dot" /></span><span className="navtext">{onlineCount} online</span>
+      <button type="button" className="navitem navonline" data-tip={`Who's online (${onlineCount}) and last seen`} onClick={() => { setNavPanel(false); setPresenceOpen((o) => !o); }}>
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.9} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><circle cx="9" cy="8" r="3.5" /><path d="M2.5 20a6.5 6.5 0 0 1 13 0M16 4.8a3.5 3.5 0 0 1 0 6.4M18 14.5a6.5 6.5 0 0 1 3.5 5.5" /></svg>
+        <span className="navtext">Who&rsquo;s online</span><span className="onlinecount tnum"><span className="sr-only">, </span>{onlineCount}</span>
       </button>
       {lastActivity && <div className="navupd" title={`${eventText(lastActivity)} by ${lastActivity.author}`}>Updated {relTime(lastActivity.ts)}{lastActivity.author ? ` by ${lastActivity.author}` : ""}</div>}
     </>
@@ -1512,12 +1513,12 @@ function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOp
           ) : (
             <div className="pdlist">
               {list.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const c = hl.color(t.id); return (
-                <button key={t.id} className={`pdtask${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
-                  <div className="pdtask-top"><span className="title" title={t.title}>{t.title}</span><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+                <div key={t.id} className={`pdtask${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
+                  <div className="pdtask-top"><button type="button" className="title cardopen" title={t.title}>{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
                   <div style={{ marginTop: 6 }}><StatusChips e={e} /></div>
                   {t.context ? <div className="ctxpreview">{t.context}</div> : null}
                   <CardMeta t={t} e={e} />
-                </button>
+                </div>
               ); })}
             </div>
           )}
