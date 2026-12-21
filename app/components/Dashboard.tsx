@@ -5,6 +5,7 @@ import Link from "next/link";
 import BrandLogo from "./BrandLogo";
 import { DangerZone } from "./DeleteOrganisation";
 import DialogManager from "./DialogManager";
+import { MainView, ViewLink, buildQuery, parseQuery } from "./links";
 import {
   Activity,
   BSORTS,
@@ -45,7 +46,8 @@ type PresenceMember = { id: string; name: string; role: Role; lastSeenAt: string
 // can read a task's color and open the picker without prop drilling.
 const HLContext = createContext<{ color: (id: string) => string | undefined; name: (id: string) => string; open: (id: string, e: React.MouseEvent) => void }>({ color: () => undefined, name: () => "", open: () => {} });
 function useHl() { return useContext(HLContext); }
-type MainView = "board" | "myproducts" | "mytasks" | "myreviews" | "products" | "sheet" | "report" | "activity" | "feedbacks" | "approvals";
+// Views with the search and filter controls. Links to other views leave filters out.
+const FILTER_VIEWS: MainView[] = ["board", "sheet", "report", "mytasks", "myreviews", "approvals"];
 // A multi-capability user acts under one "hat" at a time. The mode is a UI lens;
 // the server still authorizes by the user's real capability.
 type Mode = "pm" | "owner" | "reviewer" | "viewer";
@@ -53,6 +55,9 @@ const MODE_LABEL: Record<Mode, string> = { pm: "Manager", owner: "Task owner", r
 type BoardView = "kanban" | "list" | "grid";
 type Filters = { q: string; team: string; product: string; owner: string; sr: string; status: string; pm: string };
 const EMPTY_FILTERS: Filters = { q: "", team: "", product: "", owner: "", sr: "", status: "", pm: "" };
+// What a browser history entry remembers. It stays in this browser: the address
+// itself carries only what buildQuery allows.
+type Snapshot = { view: MainView; productBoardId: string | null; filters: Filters; asOf: string; range: { from: string; to: string }; mode: Mode };
 const REAL: StatusKey[] = ["NOT_STARTED", "IN_PROGRESS", "BLOCKED", "IN_REVIEW", "COMPLETE"];
 
 async function api(path: string, opts?: RequestInit) {
@@ -165,6 +170,7 @@ export default function Dashboard({ me }: { me: Me }) {
   const [hlMenu, setHlMenu] = useState<{ taskId: string; x: number; y: number } | null>(null);
   const [hlPresetsOpen, setHlPresetsOpen] = useState(false);
   const [presence, setPresence] = useState<PresenceMember[]>([]);
+  const [presenceLoaded, setPresenceLoaded] = useState(false);
   const [presenceOpen, setPresenceOpen] = useState(false);
 
   // Owner persona: My tasks + claim-your-tasks reconciliation.
@@ -306,7 +312,7 @@ export default function Dashboard({ me }: { me: Me }) {
   useEffect(() => {
     let live = true;
     const beat = () => { api("/api/presence", { method: "POST" }).catch(() => {}); };
-    const refresh = async () => { try { const d = await api("/api/presence"); if (live) setPresence(d.members || []); } catch {} };
+    const refresh = async () => { try { const d = await api("/api/presence"); if (live) setPresence(d.members || []); } catch {} finally { if (live) setPresenceLoaded(true); } };
     beat(); refresh();
     const b = setInterval(beat, 60000);
     const r = setInterval(refresh, 30000);
@@ -401,10 +407,10 @@ export default function Dashboard({ me }: { me: Me }) {
 
   // Tabs follow the active mode: PM mode shows the management tabs and To
   // confirm; Viewer mode the org-wide read-only tabs; Task owner mode just My tasks.
-  const tabDefs = useMemo<[MainView, string][]>(() => {
-    if (mode === "owner") return [["mytasks", "My tasks"]];
-    if (mode === "reviewer") return [["myreviews", "My reviews"]];
-    if (mode === "viewer") return [["board", "Board"], ["products", "Products"], ["report", "Weekly report"], ["sheet", "Sheet"]];
+  const tabsFor = useCallback((m: Mode): [MainView, string][] => {
+    if (m === "owner") return [["mytasks", "My tasks"]];
+    if (m === "reviewer") return [["myreviews", "My reviews"]];
+    if (m === "viewer") return [["board", "Board"], ["products", "Products"], ["report", "Weekly report"], ["sheet", "Sheet"]];
     // pm mode
     const base: [MainView, string][] = pmScoped
       ? [["board", "My board"], ["myproducts", "My products"], ["activity", "My activity"]]
@@ -412,7 +418,8 @@ export default function Dashboard({ me }: { me: Me }) {
     if (pendingForMe.length) base.push(["approvals", "Approvals"]);
     base.push(["feedbacks", "To confirm"]);
     return base;
-  }, [mode, pmScoped, pendingForMe.length]);
+  }, [pmScoped, pendingForMe.length]);
+  const tabDefs = useMemo(() => tabsFor(mode), [tabsFor, mode]);
   // Keep the active tab valid when the mode (and so the tab set) changes.
   useEffect(() => {
     if (tabDefs.length && !tabDefs.some(([v]) => v === view)) setView(tabDefs[0][0]);
@@ -462,6 +469,98 @@ export default function Dashboard({ me }: { me: Me }) {
       default: return priorityOf(a) - priorityOf(b) || (a.dueDate || "9999").localeCompare(b.dueDate || "9999");
     }
   }, [boardSort, asOf, activity, dispName]);
+
+  // ---- links: the address follows the view (UI-11) ----
+  // People are linked by account id. A name with no account has no id, so that
+  // filter stays out of the address.
+  const personId = useCallback((name: string) => {
+    const m = presence.find((x) => nn(x.name) === nn(name));
+    return m?.id || tasks.find((t) => t.owner === name && t.ownerUserId)?.ownerUserId || "";
+  }, [presence, tasks]);
+  const personName = useCallback((id: string, names: string[]) => names.find((n) => personId(n) === id) || "", [personId]);
+  const linkId = (name: string, names: string[]) => { const id = name && personId(name); return id && personName(id, names) === name ? id : ""; };
+  function viewQuery(v: MainView, board: string | null = null): string {
+    const link: ViewLink = { view: v };
+    if (board) { link.productBoard = board; link.asof = asOf; }
+    else if (FILTER_VIEWS.includes(v)) {
+      Object.assign(link, {
+        team: filters.team, product: filters.product, status: filters.status, asof: asOf,
+        owner: linkId(filters.owner, people), manager: linkId(filters.pm, pmList),
+        request: filters.sr ? scopedTasks.find((t) => t.serviceRequest === filters.sr)?.id : "",
+      });
+    }
+    if (v === "report" && (range.from !== addDaysYMD(todayYMD(), -6) || range.to !== todayYMD())) { link.from = range.from; link.to = range.to; }
+    return buildQuery(link);
+  }
+  // Show what a link asks for, within what this person can already see. Returns
+  // false when some of it is not available to them.
+  const applyLink = useCallback((link: ViewLink): boolean => {
+    if (!link.view) return true;
+    const want = link.view;
+    const m = [mode, ...hats].find((h) => tabsFor(h).some(([v]) => v === want));
+    if (!m) return false;
+    let whole = true;
+    const pick = (asked: string | undefined, found: string | undefined | null) => { if (asked && !found) whole = false; return found || ""; };
+    setChosenMode(m); setView(want);
+    setProductBoardId(pick(link.productBoard, link.productBoard && productById[link.productBoard]?.id) || null);
+    setFilters({
+      ...EMPTY_FILTERS, team: link.team || "", status: link.status || "",
+      product: pick(link.product, link.product && productById[link.product]?.id),
+      owner: m === "owner" ? "" : pick(link.owner, link.owner && personName(link.owner, people)),
+      pm: pick(link.manager, link.manager && personName(link.manager, pmList)),
+      sr: pick(link.request, link.request && scopedTasks.find((t) => t.id === link.request)?.serviceRequest),
+    });
+    setAsOf(link.asof || "");
+    setRange({ from: link.from || addDaysYMD(todayYMD(), -6), to: link.to || todayYMD() });
+    return whole;
+  }, [mode, hats, tabsFor, productById, personName, people, pmList, scopedTasks]);
+
+  // Open the linked view once the data that resolves its ids is here.
+  const [linkReady, setLinkReady] = useState(false);
+  useEffect(() => {
+    if (linkReady || loading || !presenceLoaded) return;
+    if (!applyLink(parseQuery(window.location.search))) flash("Part of this link is not available to you");
+    setLinkReady(true);
+  }, [linkReady, loading, presenceLoaded, applyLink, flash]);
+
+  // A new view or product board adds a history entry; a filter change updates the
+  // current one, so Back returns to the previous view rather than undoing filters.
+  const nav = useRef<{ key: string; pending: (() => void) | null }>({ key: "", pending: null });
+  const address = linkReady ? viewQuery(view, productBoardId) : "";
+  useEffect(() => {
+    if (!linkReady) return;
+    const key = `${view}|${productBoardId || ""}`;
+    const snap: Snapshot = { view, productBoardId, filters, asOf, range, mode };
+    const url = window.location.pathname + address;
+    const write = (how: "pushState" | "replaceState") => { try { window.history[how]({ pb: snap }, "", url); } catch {} };
+    if (nav.current.key && nav.current.key !== key) {
+      nav.current.pending?.(); // finish the entry being left
+      nav.current = { key, pending: null };
+      write("pushState");
+      return;
+    }
+    nav.current.key = key;
+    // Browsers limit how often the address may change, so typing is grouped.
+    const run = () => { nav.current.pending = null; write("replaceState"); };
+    nav.current.pending = run;
+    const t = setTimeout(run, 200);
+    return () => clearTimeout(t);
+  }, [linkReady, address, view, productBoardId, filters, asOf, range, mode]);
+  useEffect(() => {
+    if (!linkReady) return;
+    const onPop = (e: PopStateEvent) => {
+      const s = (e.state as { pb?: Snapshot } | null)?.pb;
+      const link = parseQuery(window.location.search);
+      nav.current = { key: s ? `${s.view}|${s.productBoardId || ""}` : `${link.view || view}|${link.productBoard || ""}`, pending: null };
+      setDetailProduct(null);
+      if (!s) { applyLink(link); return; }
+      setChosenMode(s.mode); setView(s.view); setProductBoardId(s.productBoardId); setFilters(s.filters); setAsOf(s.asOf); setRange(s.range);
+    };
+    window.addEventListener("popstate", onPop);
+    return () => window.removeEventListener("popstate", onPop);
+  }, [linkReady, applyLink, view]);
+  const viewLabel = tabDefs.find(([v]) => v === view)?.[1] || "";
+  useEffect(() => { if (viewLabel) document.title = `${viewLabel} · ProdBoard`; }, [viewLabel]);
 
   // Tabs: Left/Right/Home/End move between views (WAI-ARIA tabs pattern).
   function onTabKey(e: React.KeyboardEvent<HTMLDivElement>) {
@@ -648,7 +747,7 @@ export default function Dashboard({ me }: { me: Me }) {
               <ViewSwitch value={pbView} onChange={(v) => { setPbView(v); lsSet("pdt_pbview", v); }} />
               <MoreMenu items={[["Highlight presets", () => setHlPresetsOpen(true)]]} />
             </>
-          ) : view !== "activity" && view !== "products" && view !== "myproducts" && view !== "feedbacks" ? (
+          ) : FILTER_VIEWS.includes(view) ? (
             <>
               <input type="search" className="ctlsearch" aria-label="Search tasks" placeholder="Search tasks…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
               <FilterMenu count={activeFilters.length} canClear={activeFilters.length > 0 || !!filters.q} onClear={() => { setFilters(EMPTY_FILTERS); setAsOf(""); }}>
@@ -661,7 +760,7 @@ export default function Dashboard({ me }: { me: Me }) {
                 <div className="fpfield"><label htmlFor="asof">As of</label><input id="asof" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></div>
               </FilterMenu>
               {activeFilters.map(([key, label, clear]) => (
-                <button key={key} type="button" className="ftag" aria-label={`Remove filter ${label}`} title={label} onClick={() => { document.getElementById("filtersbtn")?.focus(); clear(); }}><span className="ftag-t">{label}</span><span aria-hidden="true">✕</span></button>
+                <button key={key} type="button" className="ftag" aria-label={`Remove filter ${label}`} title={(key === "owner" && !linkId(filters.owner, people)) || (key === "pm" && !linkId(filters.pm, pmList)) ? `${label}. Not included in this view's link, because this person has no account` : label} onClick={() => { document.getElementById("filtersbtn")?.focus(); clear(); }}><span className="ftag-t">{label}</span><span aria-hidden="true">✕</span></button>
               ))}
               <span className="grow" />
               {view === "board" && boardView !== "kanban" && <SortSelect value={boardSort} onChange={pickSort} />}

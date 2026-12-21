@@ -4,6 +4,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import PasswordInput from "@/app/components/PasswordInput";
 import BrandLogo from "@/app/components/BrandLogo";
+import { buildQuery, parseQuery } from "@/app/components/links";
 
 export default function LoginPage() {
   const router = useRouter();
@@ -28,7 +29,9 @@ export default function LoginPage() {
         setBusy(false);
         return;
       }
-      router.push("/dashboard");
+      // Someone who opened a view link while signed out goes on to that view. Only
+      // known view settings are kept, and the destination is always the dashboard.
+      router.push(`/dashboard${buildQuery(parseQuery(window.location.search))}`);
       router.refresh();
     } catch {
       setErr("Network error. Try again.");
