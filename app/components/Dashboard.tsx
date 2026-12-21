@@ -1319,7 +1319,7 @@ function ProductsView(props: { products: Product[]; tasks: Task[]; layout: "card
   const canP = (p: Product) => (canWriteProduct ? canWriteProduct(p) : canWrite);
   const actions = (p: Product) => (
     <>
-      {!p.decommissioned && canP(p) && <button className="btn primary sm" onClick={() => onAdd(p.id)}>+ Task</button>}
+      {!p.decommissioned && canP(p) && <button className="btn sm" onClick={() => onAdd(p.id)}>+ Task</button>}
       {canP(p) && <button className="btn sm" onClick={() => onSettings(p.id)}>Settings</button>}
       {canP(p) && <button className="btn ghost sm" onClick={() => onDecom(p.id)}>{p.decommissioned ? "Recommission" : "Decommission"}</button>}
     </>
@@ -1327,7 +1327,7 @@ function ProductsView(props: { products: Product[]; tasks: Task[]; layout: "card
   return (
     <>
       <div className="pbar">
-        {canWrite && <button className="btn primary sm" onClick={onCreate}>+ Product</button>}
+        {canWrite && <button className="btn sm" onClick={onCreate}>+ Product</button>}
         {isAdmin && <button className="btn sm" onClick={onImport}>Import</button>}
         <input type="search" aria-label="Filter products" placeholder="Filter products…" value={query} onChange={(e) => setQuery(e.target.value)} style={{ padding: "6px 9px", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", background: "var(--surface)", minWidth: 120 }} />
         <label className="hint" htmlFor="psort">Sort</label>
