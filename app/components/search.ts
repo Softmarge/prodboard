@@ -2,7 +2,6 @@ import { Product, Task } from "./helpers";
 
 // App-wide search (UI-10). It only ever looks through the tasks and products
 // already loaded for this person, which the server limits to what they may see.
-export type SearchHit = { kind: "product"; id: string; product: Product } | { kind: "task"; id: string; task: Task };
 export type SearchResult = { products: Product[]; tasks: Task[]; productTotal: number; taskTotal: number };
 
 // Ignore case and accents, so "Adé" and "ade" match.

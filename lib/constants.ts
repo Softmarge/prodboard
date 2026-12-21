@@ -30,3 +30,8 @@ export const HL_PRESET_DEFAULTS: { name: string; color: string }[] = [
 
 // A user is considered online if their last heartbeat was within this window.
 export const ONLINE_WINDOW_MS = 2 * 60 * 1000;
+
+// How many of the latest activity entries the dashboard loads when it opens, and
+// the most /api/history returns for one period.
+export const ACTIVITY_LOAD = 1000;
+export const HISTORY_LIMIT = 5000;

@@ -26,9 +26,11 @@ import {
   existsAsOf,
   fmtDate,
   fmtTs,
+  historyNeeded,
   isoToYMD,
   lastUpdateFor,
   matchesStatus,
+  mergeActivity,
   overdueAt,
   priorityOf,
   productDisplay,
@@ -118,7 +120,9 @@ export default function Dashboard({ me }: { me: Me }) {
   const [products, setProducts] = useState<Product[]>([]);
   const [pickable, setPickable] = useState<Product[]>([]);
   const [tasks, setTasks] = useState<Task[]>([]);
-  const [activity, setActivity] = useState<Activity[]>([]);
+  const [loadedActivity, setLoadedActivity] = useState<Activity[]>([]);
+  const [loadedFrom, setLoadedFrom] = useState<string | null>(null);
+  const [older, setOlder] = useState<{ key: string; rows: Activity[]; limited: boolean }>({ key: "", rows: [], limited: false });
   const [teams, setTeams] = useState<string[]>([]);
   const [orgName, setOrgName] = useState("");
   const [loading, setLoading] = useState(true);
@@ -129,6 +133,13 @@ export default function Dashboard({ me }: { me: Me }) {
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [asOf, setAsOf] = useState("");
   const [range, setRange] = useState({ from: addDaysYMD(todayYMD(), -6), to: todayYMD() });
+
+  // The dashboard opens with the latest activity only. A past day or report period
+  // asks the server for the older entries it needs.
+  const need = useMemo(() => historyNeeded({ loadedFrom, asOf: view === "activity" ? "" : asOf, report: view === "report" ? range : null }), [loadedFrom, asOf, view, range]);
+  const needKey = need && need.from && need.to ? `${need.from}|${need.to}` : "";
+  const olderReady = !needKey || older.key === needKey;
+  const activity = useMemo(() => (needKey && older.key === needKey ? mergeActivity(loadedActivity, older.rows) : loadedActivity), [loadedActivity, older, needKey]);
 
   // products view
   const [productLayout, setProductLayout] = useState<"cards" | "list">(() => ls("pdt_plo", "cards") as "cards" | "list");
@@ -220,7 +231,7 @@ export default function Dashboard({ me }: { me: Me }) {
 
   const loadAll = useCallback(async () => {
     const d = await api("/api/bootstrap");
-    setProducts(d.products); setPickable(d.pickableProducts || d.products); setTasks(d.tasks); setActivity(d.activity); setTeams(d.teams);
+    setProducts(d.products); setPickable(d.pickableProducts || d.products); setTasks(d.tasks); setLoadedActivity(d.activity); setLoadedFrom(d.activityFrom || null); setTeams(d.teams);
     setGroups(d.groups || []);
     setHighlights(d.highlights || {});
     if (d.highlightPresets) setHlPresets(d.highlightPresets);
@@ -241,6 +252,18 @@ export default function Dashboard({ me }: { me: Me }) {
       try { await loadAll(); } catch (e) { flash((e as Error).message); } finally { setLoading(false); }
     })();
   }, [loadAll, flash]);
+
+  useEffect(() => {
+    if (!needKey) return;
+    let live = true;
+    const [from, to] = needKey.split("|");
+    // The person's own midnight, so days match the dates they see.
+    const q = new URLSearchParams({ from: new Date(from + "T00:00:00").toISOString(), to: new Date(to + "T23:59:59.999").toISOString() });
+    api(`/api/history?${q}`)
+      .then((r) => { if (live) setOlder({ key: needKey, rows: r.activity || [], limited: !!r.limited }); })
+      .catch(() => { if (live) { setOlder({ key: needKey, rows: [], limited: true }); flash("Older history could not be loaded, so some past statuses may be missing"); } });
+    return () => { live = false; };
+  }, [needKey, loadedActivity, flash]);
 
   const loadFeatureAlerts = useCallback(async () => { try { const d = await api("/api/feature-alerts"); setFeatureAlerts(d.items || []); } catch {} }, []);
   useEffect(() => { loadFeatureAlerts(); }, [loadFeatureAlerts]);
@@ -648,6 +671,7 @@ export default function Dashboard({ me }: { me: Me }) {
     return a.content || "Updated";
   }
   function doExport() {
+    if (!olderReady) { flash("Still loading older history. Try the export again in a moment"); return; }
     if (view === "report") { exportReport(); return; }
     const header: unknown[][] = [];
     if (asOf) header.push([`VIEW FROM ${fmtDate(asOf + "T12:00:00")} (close of business). Historical, not live`]);
@@ -840,6 +864,7 @@ export default function Dashboard({ me }: { me: Me }) {
       </section>
 
       <div className="appscroll">
+      <div role="status">{needKey && (!olderReady || older.limited) ? <div className="histnote">{!olderReady ? "Loading older history…" : "Some older history is missing for this period, so statuses and counts may be incomplete. Try a shorter period."}</div> : null}</div>
       {asOf && (
         <div className="asof-banner">
           <span>⏱ Historical view. Board shown as of close of business</span>

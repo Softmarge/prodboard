@@ -178,6 +178,24 @@ export function overdueAt(tasks: Task[], ymd: string, activity: Activity[]): num
   return tasks.filter((t) => (!asOf || existsAsOf(t, asOf)) && effectiveStatus(t, asOf, activity).overdue).length;
 }
 
+// Add entries loaded from /api/history to the ones already here, newest first.
+export function mergeActivity(loaded: Activity[], older: Activity[]): Activity[] {
+  if (!older.length) return loaded;
+  const have = new Set(loaded.map((a) => a.id));
+  const extra = older.filter((a) => !have.has(a.id));
+  return extra.length ? [...loaded, ...extra].sort((a, b) => +new Date(b.ts) - +new Date(a.ts)) : loaded;
+}
+
+// The period a view needs beyond what is loaded, or null when it has enough.
+// "loadedFrom" is the oldest entry loaded when older ones exist, else null.
+// A past day always needs asking: a task last moved before "loadedFrom" would
+// otherwise look as if it always had today's status.
+export function historyNeeded(v: { loadedFrom: string | null; asOf: string; report: { from: string; to: string } | null }): { from: string; to: string } | null {
+  if (!v.loadedFrom) return null;
+  if (v.report) return v.report.to !== todayYMD() || new Date(v.report.from + "T00:00:00") < new Date(v.loadedFrom) ? v.report : null;
+  return v.asOf ? { from: v.asOf, to: v.asOf } : null;
+}
+
 export function existsAsOf(t: Task, asOf: string): boolean {
   if (!t.createdAt) return true;
   const cutoff = new Date(asOf + "T23:59:59.999").getTime();
