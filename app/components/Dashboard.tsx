@@ -5,6 +5,7 @@ import Link from "next/link";
 import BrandLogo from "./BrandLogo";
 import { DangerZone } from "./DeleteOrganisation";
 import DialogManager from "./DialogManager";
+import { NavItem, NavKey, NavSection, Sidebar, SidebarPanel } from "./Sidebar";
 import { MainView, ViewLink, buildQuery, parseQuery } from "./links";
 import {
   Activity,
@@ -562,18 +563,32 @@ export default function Dashboard({ me }: { me: Me }) {
   const viewLabel = tabDefs.find(([v]) => v === view)?.[1] || "";
   useEffect(() => { if (viewLabel) document.title = `${viewLabel} · ProdBoard`; }, [viewLabel]);
 
-  // Tabs: Left/Right/Home/End move between views (WAI-ARIA tabs pattern).
-  function onTabKey(e: React.KeyboardEvent<HTMLDivElement>) {
-    const keys = ["ArrowRight", "ArrowLeft", "Home", "End"];
-    if (!keys.includes(e.key) || !tabDefs.length) return;
-    e.preventDefault();
-    const i = Math.max(0, tabDefs.findIndex(([v]) => v === view));
-    const n = tabDefs.length;
-    const j = e.key === "Home" ? 0 : e.key === "End" ? n - 1 : (i + (e.key === "ArrowRight" ? 1 : -1) + n) % n;
-    const next = tabDefs[j][0];
-    setView(next); setProductBoardId(null);
-    requestAnimationFrame(() => document.getElementById(`tab-${next}`)?.focus());
-  }
+  // ---- sidebar (UI-09) ----
+  // Open by default where all five columns still fit beside it; after that, the
+  // person's own choice is remembered.
+  const [navOpen, setNavOpen] = useState(false);
+  const [navPanel, setNavPanel] = useState(false);
+  useEffect(() => {
+    const wide = matchMedia("(min-width:1620px)");
+    const phone = matchMedia("(max-width:767px)");
+    const fit = () => { const saved = ls("pdt_nav", ""); setNavOpen(saved ? saved === "open" : wide.matches); if (!phone.matches) setNavPanel(false); };
+    fit();
+    wide.addEventListener("change", fit); phone.addEventListener("change", fit);
+    return () => { wide.removeEventListener("change", fit); phone.removeEventListener("change", fit); };
+  }, []);
+  function toggleNav() { lsSet("pdt_nav", navOpen ? "closed" : "open"); setNavOpen(!navOpen); }
+  const navItem = (v: MainView): NavItem[] => {
+    const label = tabDefs.find(([x]) => x === v)?.[1];
+    if (!label) return [];
+    const count = v === "board" && !loading ? visible.filter((t) => !t.pending).length : v === "approvals" ? pendingForMe.length : undefined;
+    return [{ key: v as NavKey, label, count, href: `/dashboard${viewQuery(v)}`, current: view === v, onSelect: () => { setView(v); setProductBoardId(null); } }];
+  };
+  const navSections: NavSection[] = [
+    { label: "My work", items: (["mytasks", "myreviews", "myproducts", "approvals", "feedbacks"] as MainView[]).flatMap(navItem) },
+    { label: "Workspace", items: [...(["board", "products", "sheet"] as MainView[]).flatMap(navItem), { key: "groups", label: "Groups", onSelect: () => setGroupsModalOpen(true) }] },
+    { label: "Reports", items: (["report", "activity"] as MainView[]).flatMap(navItem) },
+  ];
+  const navSettings: NavItem | undefined = isAdmin && mode === "pm" ? { key: "settings", label: "Org settings", onSelect: () => setOrgTab("general") } : undefined;
 
   // The header's + Task. On a product's board it starts on that product, when
   // the user may add to it.
@@ -638,6 +653,22 @@ export default function Dashboard({ me }: { me: Me }) {
     downloadCSV(`weekly-report-${range.from}-to-${range.to}.csv`, [...header, ...rows]);
   }
 
+  const navLogo = (
+    <Link href="/" className="logo navlogo" style={{ textDecoration: "none", color: "inherit" }} title="Go to ProdBoard home">
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <img className="navmark" src="/prodboard-icon.png" alt="ProdBoard home" width={30} height={30} />
+      <BrandLogo height={26} sub={orgName || undefined} />
+    </Link>
+  );
+  // Quieter details that used to sit in the header.
+  const navFoot = (
+    <>
+      <button type="button" className="navitem navonline" data-tip={`${onlineCount} online`} onClick={() => { setNavPanel(false); setPresenceOpen((o) => !o); }}>
+        <span className="navdot"><span className="live-dot" /></span><span className="navtext">{onlineCount} online</span>
+      </button>
+      {lastActivity && <div className="navupd" title={`${eventText(lastActivity)} by ${lastActivity.author}`}>Updated {relTime(lastActivity.ts)}{lastActivity.author ? ` by ${lastActivity.author}` : ""}</div>}
+    </>
+  );
   const boardProduct = productBoardId ? productById[productBoardId] : undefined;
   const pickSort = (s: string) => { setBoardSort(s); lsSet("pdt_bsort", s); };
   const pickMyTaskView = (v: "list" | "grid") => { setMyTaskView(v); lsSet("pdt_mtview", v); };
@@ -649,14 +680,15 @@ export default function Dashboard({ me }: { me: Me }) {
       <div className="app">
       {staging && <div className="stagingbar">Staging environment, for testing only. Your real work lives at <a href="https://prodboard.app">prodboard.app</a>.</div>}
       <a href="#main" className="skiplink">Skip to content</a>
+      <div className="shell">
+      <Sidebar open={navOpen} onToggle={toggleNav} logo={navLogo} sections={navSections} settings={navSettings} foot={navFoot} />
+      <div className="appmain">
       <header className="brand">
-        <h1 className="sr-only">ProdBoard dashboard</h1>
-        <Link href="/" className="logo" style={{ textDecoration: "none", color: "inherit" }} title="Go to ProdBoard home" aria-label="ProdBoard home">
-          <BrandLogo height={30} sub={orgName ? `Organization: ${orgName}` : "Tech delivery visibility"} />
-        </Link>
+        <button type="button" className="iconbtn navopen" aria-label="Menu" aria-haspopup="dialog" aria-expanded={navPanel} onClick={() => setNavPanel(true)}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16" /></svg>
+        </button>
+        <h1 className="viewtitle">{viewLabel || "ProdBoard"}</h1>
         <div className="spacer" />
-        {lastActivity && <div className="lastupd" title={`${eventText(lastActivity)} by ${lastActivity.author}`}><span className="lu-k">Last update</span><span className="lu-v">{relTime(lastActivity.ts)}{lastActivity.author ? ` · ${lastActivity.author}` : ""}</span></div>}
-        <button className="presencepill" onClick={() => setPresenceOpen((o) => !o)} title="Who is online" aria-label={`${onlineCount} online. Show who is online`}><span className="live-dot" />{onlineCount}<span className="pp-word"> online</span></button>
         {(canWrite || canOwnerCreate) && <button type="button" className="btn primary addtask" onClick={addTask}>+ Task</button>}
         <button className="bellbtn" onClick={() => { setNotifOpen((o) => !o); }} title="Notifications" aria-label={`Notifications${notifUnread ? `, ${notifUnread} unread` : ""}`}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
@@ -670,7 +702,6 @@ export default function Dashboard({ me }: { me: Me }) {
             </select>
           </label>
         )}
-        {isAdmin && mode === "pm" && <button className="btn ghost sm orgbtn" onClick={() => setOrgTab("general")}>Org settings</button>}
         <div className="acctmenu">
           <button type="button" className="acctbtn" aria-haspopup="true" aria-expanded={acctOpen} aria-controls="acctpanel" onClick={() => setAcctOpen((o) => !o)} title="Account and settings">
             <span className="acct-avatar" aria-hidden="true">{(me.name || "?").trim().charAt(0).toUpperCase()}</span>
@@ -706,7 +737,6 @@ export default function Dashboard({ me }: { me: Me }) {
                     <div className="acct-k">Workspace</div>
                     {/* Admins reach Members, Invites and Feature alerts through Org settings. Leads cannot open
                         Org settings, so they keep Invite here; so does an admin acting under another mode. */}
-                    {isAdmin && mode === "pm" && <button type="button" className="acct-narrow" onClick={() => { setAcctOpen(false); setOrgTab("general"); }}>Org settings</button>}
                     {((isLead && !isAdmin) || (isAdmin && mode !== "pm")) && <button type="button" onClick={() => { setAcctOpen(false); setInviteOpen(true); }}>Invite people</button>}
                     {(isAdmin || isLead) && mode === "pm" && <button type="button" onClick={() => { setAcctOpen(false); setTeamsOpen(true); }}>Teams</button>}
                   </div>
@@ -719,18 +749,7 @@ export default function Dashboard({ me }: { me: Me }) {
         </div>
       </header>
 
-      <nav className="controls" aria-label="Views and filters">
-        <div className="tabs" role="tablist" aria-label="Views" onKeyDown={onTabKey}>
-          {tabDefs.map(([v, label]) => (
-            <button key={v} id={`tab-${v}`} className="tab" role="tab" aria-selected={view === v} aria-controls="viewpanel" tabIndex={view === v ? 0 : -1} onClick={() => { setView(v); setProductBoardId(null); }}>
-              {label}
-              {v === "board" && !loading ? <span className="cnt">({visible.filter((t) => !t.pending).length})</span> : null}
-              {v === "activity" && scopedActivity.length ? <span className="cnt">({scopedActivity.length})</span> : null}
-              {v === "approvals" && pendingForMe.length ? <span className="cnt">({pendingForMe.length})</span> : null}
-            </button>
-          ))}
-        </div>
-
+      <section className="controls" aria-label="View controls">
         {/* One row of controls for whichever view is showing. */}
         <div className="ctlrow">
           <div className="segmented" role="group" aria-label="Products shown">
@@ -797,7 +816,7 @@ export default function Dashboard({ me }: { me: Me }) {
             <button className="btn ghost sm" onClick={() => setGroupsModalOpen(true)}>Manage groups</button>
           </div>
         )}
-      </nav>
+      </section>
 
       <div className="appscroll">
       {asOf && (
@@ -809,7 +828,7 @@ export default function Dashboard({ me }: { me: Me }) {
       )}
 
       <main id="main" tabIndex={-1}>
-        <div id="viewpanel" role="tabpanel" aria-labelledby={`tab-${view}`}>
+        <div>
         {featureAlerts.length > 0 && (
           <div className="fa-stack">
             {featureAlerts.map((a) => (
@@ -839,6 +858,9 @@ export default function Dashboard({ me }: { me: Me }) {
       </main>
       </div>
       </div>
+      </div>
+      </div>
+      {navPanel && <SidebarPanel onClose={() => setNavPanel(false)} logo={navLogo} sections={navSections} settings={navSettings} foot={navFoot} />}
 
       {taskModal.open && (
         <TaskModal editing={taskModal.editing} preProduct={taskModal.preProduct ?? null} preStatus={taskModal.preStatus ?? null} products={writeSet ? products.filter((p) => productWritable(p)) : products} teamOptions={teamOptions} people={people} registered={registeredOwners} srList={srList} tasks={tasks} members={presence} isAdmin={me.role === "ADMIN"}
