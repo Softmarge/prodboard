@@ -210,7 +210,6 @@ export default function Dashboard({ me }: { me: Me }) {
     const ro = new ResizeObserver(set); parts.forEach((el) => ro.observe(el)); set();
     return () => ro.disconnect();
   }, []);
-  const [filtersOpen, setFiltersOpen] = useState(false);
 
   const loadAll = useCallback(async () => {
     const d = await api("/api/bootstrap");
@@ -441,7 +440,18 @@ export default function Dashboard({ me }: { me: Me }) {
     });
   }, [scopedTasks, filters, asOf, activity, dispName]);
 
-  const activeFilterCount = (["team", "product", "owner", "sr", "pm", "status"] as const).filter((k) => !!filters[k]).length;
+  // Filters in use, each shown as a removable tag and counted on the Filters button.
+  const activeFilters: [string, string, () => void][] = (["team", "product", "owner", "sr", "pm", "status"] as const).filter((k) => !!filters[k]).map((k) => {
+    const v = filters[k];
+    const label = k === "team" ? `Team: ${v}`
+      : k === "product" ? `Product: ${dispName(v)}`
+      : k === "owner" ? `Owner: ${v}`
+      : k === "sr" ? `Request: ${v}`
+      : k === "pm" ? `Manager: ${v}`
+      : `Status: ${statusMeta(v).label}`;
+    return [k, label, () => setFilters((f) => ({ ...f, [k]: "" }))];
+  });
+  if (asOf) activeFilters.push(["asof", `As of ${fmtDate(asOf + "T12:00:00")}`, () => setAsOf("")]);
 
   const cmpTasks = useCallback((a: Task, b: Task) => {
     switch (boardSort) {
@@ -530,6 +540,9 @@ export default function Dashboard({ me }: { me: Me }) {
     downloadCSV(`weekly-report-${range.from}-to-${range.to}.csv`, [...header, ...rows]);
   }
 
+  const boardProduct = productBoardId ? productById[productBoardId] : undefined;
+  const pickSort = (s: string) => { setBoardSort(s); lsSet("pdt_bsort", s); };
+  const pickMyTaskView = (v: "list" | "grid") => { setMyTaskView(v); lsSet("pdt_mtview", v); };
   const drawerTask = drawerTaskId ? tasks.find((t) => t.id === drawerTaskId) || null : null;
   const staging = process.env.NEXT_PUBLIC_APP_ENV === "staging";
 
@@ -620,47 +633,70 @@ export default function Dashboard({ me }: { me: Me }) {
           ))}
         </div>
 
-        <div className="groupbar">
-          <div className="segmented sm">
+        {/* One row of controls for whichever view is showing. */}
+        <div className="ctlrow">
+          <div className="segmented" role="group" aria-label="Products shown">
             <button aria-pressed={!groupMode} onClick={selectMain}>Main</button>
             <button aria-pressed={groupMode} onClick={selectGroups}>Groups</button>
           </div>
-          {groupMode && (
-            <div className="grouppanel">
-              {groups.length === 0 ? (
-                <span className="hint">No groups yet. Create one to view a set of products together.</span>
-              ) : (
-                <div className="grouppills">
-                  {groups.map((g) => (
-                    <button key={g.id} className={`gpill${selectedGroupId === g.id ? " on" : ""}`} onClick={() => pickGroup(g.id)} title={`${groupCounts[g.id] ?? 0} task${(groupCounts[g.id] ?? 0) === 1 ? "" : "s"}`}>
-                      {g.name}<span className="gcount">{groupCounts[g.id] ?? 0}</span>
-                    </button>
-                  ))}
+          {boardProduct ? (
+            <>
+              <button className="btn ghost sm" onClick={() => setProductBoardId(null)}>← {tabDefs.find(([v]) => v === view)?.[1] || "Back"}</button>
+              <div className="pbtitle">Product Board: <b>{productDisplay(boardProduct)}</b></div>
+              {boardProduct.decommissioned ? <span className="decbadge" style={{ margin: 0 }}>Decommissioned</span> : null}
+              <span className="grow" />
+              {pbView !== "kanban" && <SortSelect value={boardSort} onChange={pickSort} />}
+              <ViewSwitch value={pbView} onChange={(v) => { setPbView(v); lsSet("pdt_pbview", v); }} />
+              <MoreMenu items={[["Highlight presets", () => setHlPresetsOpen(true)]]} />
+            </>
+          ) : view !== "activity" && view !== "products" && view !== "myproducts" && view !== "feedbacks" ? (
+            <>
+              <input type="search" className="ctlsearch" aria-label="Search tasks" placeholder="Search tasks…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
+              <FilterMenu count={activeFilters.length} canClear={activeFilters.length > 0 || !!filters.q} onClear={() => { setFilters(EMPTY_FILTERS); setAsOf(""); }}>
+                <div className="fpfield"><label htmlFor="flt-team">Team</label><select id="flt-team" value={filters.team} onChange={(e) => setFilters({ ...filters, team: e.target.value })}><option value="">All teams</option>{teamOptions.map((t) => <option key={t} value={t}>{t}</option>)}</select></div>
+                <div className="fpfield"><label htmlFor="flt-product">Product</label><select id="flt-product" value={filters.product} onChange={(e) => setFilters({ ...filters, product: e.target.value })}><option value="">{activeGroup ? "All in group" : "All products"}</option>{[...scopedProducts].sort((a, b) => productOption(a).localeCompare(productOption(b))).map((p) => <option key={p.id} value={p.id}>{productOption(p)}</option>)}</select></div>
+                {!ownerActing && <div className="fpfield"><label htmlFor="flt-owner">Owner</label><select id="flt-owner" value={filters.owner} onChange={(e) => setFilters({ ...filters, owner: e.target.value })}><option value="">All owners</option>{people.map((o) => <option key={o} value={o}>{o}</option>)}</select></div>}
+                <div className="fpfield"><label htmlFor="flt-sr">Service request</label><select id="flt-sr" value={filters.sr} onChange={(e) => setFilters({ ...filters, sr: e.target.value })}><option value="">All requests</option>{srList.map((s) => <option key={s} value={s}>{s}</option>)}</select></div>
+                {!pmScoped && <div className="fpfield"><label htmlFor="flt-pm">Manager</label><select id="flt-pm" value={filters.pm} onChange={(e) => setFilters({ ...filters, pm: e.target.value })}><option value="">All managers</option>{pmList.map((p) => <option key={p} value={p}>{p}</option>)}</select></div>}
+                <div className="fpfield"><label htmlFor="flt-status">Status</label><select id="flt-status" value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })}><option value="">All statuses</option>{EDIT_STATUSES.map((s) => <option key={s} value={s}>{statusMeta(s).label}</option>)}<option value="OVERDUE">Overdue</option></select></div>
+                <div className="fpfield"><label htmlFor="asof">As of</label><input id="asof" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></div>
+              </FilterMenu>
+              {activeFilters.map(([key, label, clear]) => (
+                <button key={key} type="button" className="ftag" aria-label={`Remove filter ${label}`} title={label} onClick={() => { document.getElementById("filtersbtn")?.focus(); clear(); }}><span className="ftag-t">{label}</span><span aria-hidden="true">✕</span></button>
+              ))}
+              <span className="grow" />
+              {view === "board" && boardView !== "kanban" && <SortSelect value={boardSort} onChange={pickSort} />}
+              {view === "board" && <ViewSwitch value={boardView} onChange={(v) => { setBoardView(v); lsSet("pdt_bview", v); }} />}
+              {(view === "mytasks" || view === "myreviews") && (
+                <div className="segmented" role="group" aria-label="View">
+                  <button aria-pressed={myTaskView === "list"} onClick={() => pickMyTaskView("list")}>List</button>
+                  <button aria-pressed={myTaskView === "grid"} onClick={() => pickMyTaskView("grid")}>Card grid</button>
                 </div>
               )}
-              <span className="grow" />
-              <button className="btn ghost sm" onClick={() => setGroupsModalOpen(true)}>Manage groups</button>
-            </div>
-          )}
+              <MoreMenu items={[
+                ["Export CSV", doExport],
+                ...(isAdmin ? [["Import tasks", () => setTaskImportOpen(true)] as MoreItem] : []),
+                ...(view === "board" ? [["Highlight presets", () => setHlPresetsOpen(true)] as MoreItem] : []),
+                ...(view === "mytasks" && claimable.length > 0 ? [[`Claim tasks (${claimable.length})`, () => setClaimOpen(true)] as MoreItem] : []),
+              ]} />
+            </>
+          ) : null}
         </div>
-
-        {view !== "activity" && view !== "products" && view !== "myproducts" && view !== "feedbacks" && (
-          <div className={`filterrow${filtersOpen ? " open" : ""}`}>
-            <input type="search" aria-label="Search tasks" placeholder="Search tasks…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
-            <button type="button" className="btn sm filtertoggle" aria-expanded={filtersOpen} aria-controls="filterset" onClick={() => setFiltersOpen((o) => !o)}>Filters{activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
-            <div className="filterset" id="filterset">
-            <select value={filters.team} onChange={(e) => setFilters({ ...filters, team: e.target.value })} aria-label="Team"><option value="">All teams</option>{teamOptions.map((t) => <option key={t} value={t}>{t}</option>)}</select>
-            <select value={filters.product} onChange={(e) => setFilters({ ...filters, product: e.target.value })} aria-label="Product"><option value="">{activeGroup ? "All in group" : "All products"}</option>{[...scopedProducts].sort((a, b) => productOption(a).localeCompare(productOption(b))).map((p) => <option key={p.id} value={p.id}>{productOption(p)}</option>)}</select>
-            {!ownerActing && <select value={filters.owner} onChange={(e) => setFilters({ ...filters, owner: e.target.value })} aria-label="Owner"><option value="">All owners</option>{people.map((o) => <option key={o} value={o}>{o}</option>)}</select>}
-            <select value={filters.sr} onChange={(e) => setFilters({ ...filters, sr: e.target.value })} aria-label="Service request"><option value="">All requests</option>{srList.map((s) => <option key={s} value={s}>{s}</option>)}</select>
-            {!pmScoped && <select value={filters.pm} onChange={(e) => setFilters({ ...filters, pm: e.target.value })} aria-label="Manager"><option value="">All managers</option>{pmList.map((p) => <option key={p} value={p}>{p}</option>)}</select>}
-            <select value={filters.status} onChange={(e) => setFilters({ ...filters, status: e.target.value })} aria-label="Status"><option value="">All statuses</option><option value="NOT_STARTED">Not started</option><option value="IN_PROGRESS">In progress</option><option value="BLOCKED">Blocked</option><option value="IN_REVIEW">In review</option><option value="COMPLETE">Complete</option><option value="OVERDUE">Overdue</option></select>
-            <button className="btn ghost sm" onClick={() => setFilters(EMPTY_FILTERS)} disabled={!activeFilterCount}>Clear{activeFilterCount ? ` (${activeFilterCount})` : ""}</button>
+        {groupMode && (
+          <div className="grouppanel">
+            {groups.length === 0 ? (
+              <span className="hint">No groups yet. Create one to view a set of products together.</span>
+            ) : (
+              <div className="grouppills">
+                {groups.map((g) => (
+                  <button key={g.id} className={`gpill${selectedGroupId === g.id ? " on" : ""}`} onClick={() => pickGroup(g.id)} title={`${groupCounts[g.id] ?? 0} task${(groupCounts[g.id] ?? 0) === 1 ? "" : "s"}`}>
+                    {g.name}<span className="gcount">{groupCounts[g.id] ?? 0}</span>
+                  </button>
+                ))}
+              </div>
+            )}
             <span className="grow" />
-            <div className="tt"><label htmlFor="asof">As of</label><input id="asof" type="date" value={asOf} onChange={(e) => setAsOf(e.target.value)} /></div>
-            </div>
-            <button className="btn sm" onClick={doExport}>Export CSV</button>
-            {isAdmin && <button className="btn sm" onClick={() => setTaskImportOpen(true)}>Import tasks</button>}
+            <button className="btn ghost sm" onClick={() => setGroupsModalOpen(true)}>Manage groups</button>
           </div>
         )}
       </nav>
@@ -691,11 +727,11 @@ export default function Dashboard({ me }: { me: Me }) {
           </div>
         )}
         {loading ? <div className="empty"><h3>Loading…</h3></div>
-          : productBoardId ? <ProductBoard product={productById[productBoardId]} tasks={tasks.filter((t) => t.productId === productBoardId)} asOf={asOf} activity={activity} pbView={pbView} setPbView={(v) => { setPbView(v); lsSet("pdt_pbview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={productWritable(productById[productBoardId])} canMoveTask={taskWritable} onBack={() => setProductBoardId(null)} onOpenTask={setDrawerTaskId} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
-          : view === "board" ? <Board tasks={visible.filter((t) => !t.pending)} allCount={scopedTasks.filter((t) => !t.pending).length} asOf={asOf} activity={activity} boardView={boardView} setBoardView={(v) => { setBoardView(v); lsSet("pdt_bview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={taskWritable} onOpenTask={setDrawerTaskId} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
+          : productBoardId ? <ProductBoard product={productById[productBoardId]} tasks={tasks.filter((t) => t.productId === productBoardId)} asOf={asOf} activity={activity} pbView={pbView} cmpTasks={cmpTasks} dispName={dispName} canWrite={productWritable(productById[productBoardId])} canMoveTask={taskWritable} onBack={() => setProductBoardId(null)} onOpenTask={setDrawerTaskId} onMove={moveStatus} />
+          : view === "board" ? <Board tasks={visible.filter((t) => !t.pending)} allCount={scopedTasks.filter((t) => !t.pending).length} asOf={asOf} activity={activity} boardView={boardView} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={taskWritable} onOpenTask={setDrawerTaskId} onMove={moveStatus} />
           : view === "products" || view === "myproducts" ? <ProductsView products={view === "myproducts" ? myProducts : scopedProducts} tasks={scopedTasks} layout={productLayout} setLayout={(l) => { setProductLayout(l); lsSet("pdt_plo", l); }} sort={productSort} setSort={(s) => { setProductSort(s); lsSet("pdt_psort", s); }} query={productQuery} setQuery={setProductQuery} showDecom={showDecom} setShowDecom={setShowDecom} canWrite={canWrite} canWriteProduct={productWritable} isAdmin={isAdmin} onCreate={() => setProdCreateOpen(true)} onImport={() => setImportOpen(true)} onSettings={setProdSettings} onDetail={setDetailProduct} onAdd={(pid) => setTaskModal({ open: true, editing: null, preProduct: pid })} onDecom={requestDecom} />
-          : view === "mytasks" ? <MyTasksView tasks={visible.filter((t) => t.ownerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} setTview={(v) => { setMyTaskView(v); lsSet("pdt_mtview", v); }} onOpenTask={setDrawerTaskId} claimableCount={claimable.length} onClaim={() => setClaimOpen(true)} />
-          : view === "myreviews" ? <MyReviewsView tasks={visible.filter((t) => t.reviewerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} setTview={(v) => { setMyTaskView(v); lsSet("pdt_mtview", v); }} onOpenTask={setDrawerTaskId} />
+          : view === "mytasks" ? <MyTasksView tasks={visible.filter((t) => t.ownerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} onOpenTask={setDrawerTaskId} claimableCount={claimable.length} onClaim={() => setClaimOpen(true)} />
+          : view === "myreviews" ? <MyReviewsView tasks={visible.filter((t) => t.reviewerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} onOpenTask={setDrawerTaskId} />
           : view === "sheet" ? <Sheet tasks={visible.filter((t) => !t.pending)} asOf={asOf} activity={activity} dispName={dispName} onOpenTask={setDrawerTaskId} />
           : view === "approvals" ? <ApprovalsView tasks={pendingForMe} activity={activity} dispName={dispName} onOpenTask={setDrawerTaskId} />
           : view === "feedbacks" ? <FeedbacksView tasks={scopedTasks.filter((t) => t.ownerDoneAt && !t.pending)} activity={activity} dispName={dispName} onOpenTask={setDrawerTaskId} />
@@ -840,7 +876,7 @@ function cardMeta(t: Task, dispName: (id: string | null) => string, overdue: boo
 
 function ViewSwitch({ value, onChange }: { value: BoardView; onChange: (v: BoardView) => void }) {
   return (
-    <div className="segmented">
+    <div className="segmented" role="group" aria-label="View">
       <button data-on={value === "kanban"} aria-pressed={value === "kanban"} onClick={() => onChange("kanban")}>Kanban</button>
       <button aria-pressed={value === "list"} onClick={() => onChange("list")}>List</button>
       <button aria-pressed={value === "grid"} onClick={() => onChange("grid")}>Card grid</button>
@@ -875,11 +911,60 @@ function ViewMenu({ value, onChange }: { value: "cards" | "list"; onChange: (v: 
     </div>
   );
 }
+// Close a small panel on a click outside it.
+function useOutsideClose(ref: React.RefObject<HTMLElement>, open: boolean, close: () => void) {
+  useEffect(() => {
+    if (!open) return;
+    const onDoc = (e: MouseEvent) => { if (ref.current && !ref.current.contains(e.target as Node)) close(); };
+    document.addEventListener("mousedown", onDoc);
+    return () => document.removeEventListener("mousedown", onDoc);
+  });
+}
+// The Filters button and its panel. DialogManager gives the panel Escape, focus
+// in, focus trap and focus return.
+function FilterMenu({ count, canClear, onClear, children }: { count: number; canClear: boolean; onClear: () => void; children: React.ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  useOutsideClose(ref, open, () => setOpen(false));
+  return (
+    <div className="filtermenu" ref={ref}>
+      <button type="button" id="filtersbtn" className="btn sm" aria-haspopup="dialog" aria-expanded={open} onClick={() => setOpen((o) => !o)}>Filters{count ? ` (${count})` : ""} <span className="caret" aria-hidden="true">▾</span></button>
+      {open && (
+        <div className="filterpanel" role="dialog" aria-label="Filters">
+          <div className="fphead"><b>Filters</b><button type="button" className="iconbtn" aria-label="Close" onClick={() => setOpen(false)}>✕</button></div>
+          <div className="fpgrid">{children}</div>
+          <div className="fpfoot"><button type="button" className="btn sm" onClick={onClear} disabled={!canClear}>Clear</button></div>
+        </div>
+      )}
+    </div>
+  );
+}
+// Less used actions for the current view, behind one More button.
+type MoreItem = [string, () => void];
+function MoreMenu({ items }: { items: MoreItem[] }) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const btn = useRef<HTMLButtonElement>(null);
+  useOutsideClose(ref, open, () => setOpen(false));
+  return (
+    <div className="viewmenu" ref={ref}
+      onKeyDown={(e) => { if (open && e.key === "Escape") { e.preventDefault(); setOpen(false); btn.current?.focus(); } }}
+      onBlur={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) setOpen(false); }}>
+      <button type="button" ref={btn} className="btn sm viewbtn" aria-expanded={open} onClick={() => setOpen((o) => !o)}>More <span className="caret" aria-hidden="true">▾</span></button>
+      {open && (
+        <div className="viewpop">
+          {/* Focus goes back to More first, so a dialog opened here returns to it. */}
+          {items.map(([label, run]) => <button key={label} type="button" onClick={() => { btn.current?.focus(); setOpen(false); run(); }}>{label}</button>)}
+        </div>
+      )}
+    </div>
+  );
+}
 function SortSelect({ value, onChange }: { value: string; onChange: (s: string) => void }) {
   return (
     <>
       <label className="hint" htmlFor="bsort">Sort</label>
-      <select id="bsort" value={value} onChange={(e) => onChange(e.target.value)} style={{ padding: "6px 9px", border: "1px solid var(--border)", borderRadius: "var(--radius-sm)", background: "var(--surface)" }}>
+      <select id="bsort" value={value} onChange={(e) => onChange(e.target.value)}>
         {BSORTS.map(([v, l]) => <option key={v} value={v}>{l}</option>)}
       </select>
     </>
@@ -987,16 +1072,10 @@ function ListBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { 
   );
 }
 
-function Board(props: { tasks: Task[]; allCount: number; asOf: string; activity: Activity[]; boardView: BoardView; setBoardView: (v: BoardView) => void; boardSort: string; setBoardSort: (s: string) => void; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void; onHlPresets: () => void; }) {
-  const { tasks, allCount, asOf, activity, boardView, setBoardView, boardSort, setBoardSort, cmpTasks, dispName, canWrite, canMoveTask, onOpenTask, onMove, onHlPresets } = props;
+function Board(props: { tasks: Task[]; allCount: number; asOf: string; activity: Activity[]; boardView: BoardView; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void; }) {
+  const { tasks, allCount, asOf, activity, boardView, cmpTasks, dispName, canWrite, canMoveTask, onOpenTask, onMove } = props;
   return (
     <>
-      <div className="pbbar">
-        <ViewSwitch value={boardView} onChange={setBoardView} />
-        {boardView !== "kanban" && <SortSelect value={boardSort} onChange={setBoardSort} />}
-        <span className="grow" />
-        <HighlightPresetButton onClick={onHlPresets} />
-      </div>
       {!tasks.length ? (
         <div className="empty"><h3>{allCount ? "No tasks match these filters" : "No tasks yet"}</h3><p>{allCount ? "Adjust or clear the filters to see more." : canWrite ? "Add the first deliverable with + Task." : "Nothing has been added yet."}</p></div>
       ) : boardView === "kanban" ? <KanbanBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={canMoveTask} onOpenTask={onOpenTask} onMove={onMove} />
@@ -1006,20 +1085,11 @@ function Board(props: { tasks: Task[]; allCount: number; asOf: string; activity:
   );
 }
 
-function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; activity: Activity[]; pbView: BoardView; setPbView: (v: BoardView) => void; boardSort: string; setBoardSort: (s: string) => void; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onBack: () => void; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void; onHlPresets: () => void; }) {
-  const { product, tasks, asOf, activity, pbView, setPbView, boardSort, setBoardSort, cmpTasks, dispName, canWrite, canMoveTask, onBack, onOpenTask, onMove, onHlPresets } = props;
+function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; activity: Activity[]; pbView: BoardView; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onBack: () => void; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void; }) {
+  const { product, tasks, asOf, activity, pbView, cmpTasks, dispName, canWrite, canMoveTask, onBack, onOpenTask, onMove } = props;
   if (!product) { onBack(); return null; }
   return (
     <>
-      <div className="pbbar">
-        <button className="btn ghost sm" onClick={onBack}>← Main Board</button>
-        <div className="pbtitle">Product Board: <b>{productDisplay(product)}</b></div>
-        <span className="grow" />
-        <ViewSwitch value={pbView} onChange={setPbView} />
-        {pbView !== "kanban" && <SortSelect value={boardSort} onChange={setBoardSort} />}
-        <HighlightPresetButton onClick={onHlPresets} />
-        {product.decommissioned ? <span className="decbadge" style={{ margin: 0 }}>Decommissioned</span> : null}
-      </div>
       {!tasks.length ? (
         <div className="empty"><h3>No tasks in this product</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with + Task. It also appears on the Main Board."}</p></div>
       ) : pbView === "kanban" ? <KanbanBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={canMoveTask} onOpenTask={onOpenTask} onMove={onMove} />
@@ -1057,17 +1127,9 @@ function Sheet({ tasks, asOf, activity, dispName, onOpenTask }: { tasks: Task[];
 }
 
 // ---------------- My Tasks (owner persona) ----------------
-function MyTasksView({ tasks, activity, asOf, cmpTasks, dispName, tview, setTview, onOpenTask, claimableCount, onClaim }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; tview: "list" | "grid"; setTview: (v: "list" | "grid") => void; onOpenTask: (id: string) => void; claimableCount: number; onClaim: () => void; }) {
+function MyTasksView({ tasks, activity, asOf, cmpTasks, dispName, tview, onOpenTask, claimableCount, onClaim }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; tview: "list" | "grid"; onOpenTask: (id: string) => void; claimableCount: number; onClaim: () => void; }) {
   return (
     <>
-      <div className="pbbar">
-        <div className="segmented sm">
-          <button aria-pressed={tview === "list"} onClick={() => setTview("list")}>List</button>
-          <button aria-pressed={tview === "grid"} onClick={() => setTview("grid")}>Card grid</button>
-        </div>
-        <span className="grow" />
-        {claimableCount > 0 ? <button className="btn ghost sm" onClick={onClaim}>Claim tasks ({claimableCount})</button> : null}
-      </div>
       {claimableCount > 0 ? <div className="claimbanner">Some tasks may be assigned to you under a different name. <button className="linklike" onClick={onClaim}>Review and claim them</button>.</div> : null}
       {!tasks.length ? (
         <div className="empty"><h3>No tasks linked to you yet</h3><p>{claimableCount > 0 ? "Claim the tasks assigned to you to see them here." : "Tasks you own will appear here once a PM assigns them to you."}</p></div>
@@ -1081,16 +1143,9 @@ function MyTasksView({ tasks, activity, asOf, cmpTasks, dispName, tview, setTvie
 }
 
 // ---------------- My Reviews (reviewer persona) ----------------
-function MyReviewsView({ tasks, activity, asOf, cmpTasks, dispName, tview, setTview, onOpenTask }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; tview: "list" | "grid"; setTview: (v: "list" | "grid") => void; onOpenTask: (id: string) => void; }) {
+function MyReviewsView({ tasks, activity, asOf, cmpTasks, dispName, tview, onOpenTask }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; tview: "list" | "grid"; onOpenTask: (id: string) => void; }) {
   return (
     <>
-      <div className="pbbar">
-        <div className="segmented sm">
-          <button aria-pressed={tview === "list"} onClick={() => setTview("list")}>List</button>
-          <button aria-pressed={tview === "grid"} onClick={() => setTview("grid")}>Card grid</button>
-        </div>
-        <span className="grow" />
-      </div>
       {!tasks.length ? (
         <div className="empty"><h3>Nothing to review yet</h3><p>Tasks where you are named the reviewer will appear here, and you will be notified when one is ready for review.</p></div>
       ) : tview === "grid" ? (
@@ -2547,14 +2602,6 @@ function HighlightDot({ color, onClick }: { color?: string; onClick: (e: React.M
       onClick={(e) => { e.stopPropagation(); onClick(e); }}
       style={color ? { background: color, borderColor: color } : undefined}>
       {!color && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h16" /><path d="M14 4l6 6-9 9H5v-6z" /></svg>}
-    </button>
-  );
-}
-function HighlightPresetButton({ onClick }: { onClick: () => void }) {
-  return (
-    <button type="button" className="btn ghost sm" onClick={onClick} title="Highlight presets" style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
-      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h16" /><path d="M14 4l6 6-9 9H5v-6z" /></svg>
-      Highlight
     </button>
   );
 }
