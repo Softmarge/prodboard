@@ -87,6 +87,8 @@ select,input,textarea{font-family:inherit;font-size:inherit;color:var(--fg)}
 .iconbtn{width:32px;height:32px;border:1px solid var(--border-strong);background:var(--surface-2);border-radius:var(--radius-sm);display:grid;place-items:center;color:var(--muted)}
 .iconbtn:hover{color:var(--fg);border-color:var(--accent)}
 
+.addtask{min-height:36px}
+
 /* ---- control bar ---- */
 .controls{flex:0 0 auto;position:relative;z-index:30;background:var(--bg);border-bottom:1px solid var(--border);padding:10px 16px;display:flex;flex-direction:column;gap:10px}
 .tabs{display:flex;gap:4px;flex-wrap:wrap}

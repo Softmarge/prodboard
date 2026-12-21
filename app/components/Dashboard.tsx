@@ -467,6 +467,14 @@ export default function Dashboard({ me }: { me: Me }) {
     requestAnimationFrame(() => document.getElementById(`tab-${next}`)?.focus());
   }
 
+  // The header's + Task. On a product's board it starts on that product, when
+  // the user may add to it.
+  function addTask() {
+    const p = productBoardId ? productById[productBoardId] : null;
+    const preProduct = p && !p.decommissioned && productWritable(p) ? p.id : null;
+    setTaskModal({ open: true, editing: null, preProduct, ownerCreate: !canWrite });
+  }
+
   async function logout() { await api("/api/auth/logout", { method: "POST" }); router.push("/login"); router.refresh(); }
 
   function moveStatus(id: string, ns: StatusKey) {
@@ -538,6 +546,7 @@ export default function Dashboard({ me }: { me: Me }) {
         <div className="spacer" />
         {lastActivity && <div className="lastupd" title={`${eventText(lastActivity)} by ${lastActivity.author}`}><span className="lu-k">Last update</span><span className="lu-v">{relTime(lastActivity.ts)}{lastActivity.author ? ` · ${lastActivity.author}` : ""}</span></div>}
         <button className="presencepill" onClick={() => setPresenceOpen((o) => !o)} title="Who is online" aria-label={`${onlineCount} online. Show who is online`}><span className="live-dot" />{onlineCount}<span className="pp-word"> online</span></button>
+        {(canWrite || canOwnerCreate) && <button type="button" className="btn primary addtask" onClick={addTask}>+ Task</button>}
         <button className="bellbtn" onClick={() => { setNotifOpen((o) => !o); }} title="Notifications" aria-label={`Notifications${notifUnread ? `, ${notifUnread} unread` : ""}`}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
           {notifUnread > 0 ? <span className="bellcount">{notifUnread > 9 ? "9+" : notifUnread}</span> : null}
@@ -652,7 +661,6 @@ export default function Dashboard({ me }: { me: Me }) {
             </div>
             <button className="btn sm" onClick={doExport}>Export CSV</button>
             {isAdmin && <button className="btn sm" onClick={() => setTaskImportOpen(true)}>Import tasks</button>}
-            {(canWrite || canOwnerCreate) && <button className="btn primary sm" onClick={() => setTaskModal({ open: true, editing: null, ownerCreate: !canWrite })}>+ Task</button>}
           </div>
         )}
       </nav>
@@ -683,7 +691,7 @@ export default function Dashboard({ me }: { me: Me }) {
           </div>
         )}
         {loading ? <div className="empty"><h3>Loading…</h3></div>
-          : productBoardId ? <ProductBoard product={productById[productBoardId]} tasks={tasks.filter((t) => t.productId === productBoardId)} asOf={asOf} activity={activity} pbView={pbView} setPbView={(v) => { setPbView(v); lsSet("pdt_pbview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={productWritable(productById[productBoardId])} canMoveTask={taskWritable} onBack={() => setProductBoardId(null)} onOpenTask={setDrawerTaskId} onAdd={() => setTaskModal({ open: true, editing: null, preProduct: productBoardId })} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
+          : productBoardId ? <ProductBoard product={productById[productBoardId]} tasks={tasks.filter((t) => t.productId === productBoardId)} asOf={asOf} activity={activity} pbView={pbView} setPbView={(v) => { setPbView(v); lsSet("pdt_pbview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={productWritable(productById[productBoardId])} canMoveTask={taskWritable} onBack={() => setProductBoardId(null)} onOpenTask={setDrawerTaskId} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
           : view === "board" ? <Board tasks={visible.filter((t) => !t.pending)} allCount={scopedTasks.filter((t) => !t.pending).length} asOf={asOf} activity={activity} boardView={boardView} setBoardView={(v) => { setBoardView(v); lsSet("pdt_bview", v); }} boardSort={boardSort} setBoardSort={(s) => { setBoardSort(s); lsSet("pdt_bsort", s); }} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={taskWritable} onOpenTask={setDrawerTaskId} onMove={moveStatus} onHlPresets={() => setHlPresetsOpen(true)} />
           : view === "products" || view === "myproducts" ? <ProductsView products={view === "myproducts" ? myProducts : scopedProducts} tasks={scopedTasks} layout={productLayout} setLayout={(l) => { setProductLayout(l); lsSet("pdt_plo", l); }} sort={productSort} setSort={(s) => { setProductSort(s); lsSet("pdt_psort", s); }} query={productQuery} setQuery={setProductQuery} showDecom={showDecom} setShowDecom={setShowDecom} canWrite={canWrite} canWriteProduct={productWritable} isAdmin={isAdmin} onCreate={() => setProdCreateOpen(true)} onImport={() => setImportOpen(true)} onSettings={setProdSettings} onDetail={setDetailProduct} onAdd={(pid) => setTaskModal({ open: true, editing: null, preProduct: pid })} onDecom={requestDecom} />
           : view === "mytasks" ? <MyTasksView tasks={visible.filter((t) => t.ownerUserId === me.id)} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} tview={myTaskView} setTview={(v) => { setMyTaskView(v); lsSet("pdt_mtview", v); }} onOpenTask={setDrawerTaskId} claimableCount={claimable.length} onClaim={() => setClaimOpen(true)} />
@@ -998,8 +1006,8 @@ function Board(props: { tasks: Task[]; allCount: number; asOf: string; activity:
   );
 }
 
-function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; activity: Activity[]; pbView: BoardView; setPbView: (v: BoardView) => void; boardSort: string; setBoardSort: (s: string) => void; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onBack: () => void; onOpenTask: (id: string) => void; onAdd: () => void; onMove: (id: string, ns: StatusKey) => void; onHlPresets: () => void; }) {
-  const { product, tasks, asOf, activity, pbView, setPbView, boardSort, setBoardSort, cmpTasks, dispName, canWrite, canMoveTask, onBack, onOpenTask, onAdd, onMove, onHlPresets } = props;
+function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; activity: Activity[]; pbView: BoardView; setPbView: (v: BoardView) => void; boardSort: string; setBoardSort: (s: string) => void; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onBack: () => void; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void; onHlPresets: () => void; }) {
+  const { product, tasks, asOf, activity, pbView, setPbView, boardSort, setBoardSort, cmpTasks, dispName, canWrite, canMoveTask, onBack, onOpenTask, onMove, onHlPresets } = props;
   if (!product) { onBack(); return null; }
   return (
     <>
@@ -1010,7 +1018,7 @@ function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; a
         <ViewSwitch value={pbView} onChange={setPbView} />
         {pbView !== "kanban" && <SortSelect value={boardSort} onChange={setBoardSort} />}
         <HighlightPresetButton onClick={onHlPresets} />
-        {product.decommissioned ? <span className="decbadge" style={{ margin: 0 }}>Decommissioned</span> : canWrite ? <button className="btn primary sm" onClick={onAdd}>+ Task</button> : null}
+        {product.decommissioned ? <span className="decbadge" style={{ margin: 0 }}>Decommissioned</span> : null}
       </div>
       {!tasks.length ? (
         <div className="empty"><h3>No tasks in this product</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with + Task. It also appears on the Main Board."}</p></div>
