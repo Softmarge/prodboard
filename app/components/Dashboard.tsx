@@ -5,6 +5,7 @@ import Link from "next/link";
 import BrandLogo from "./BrandLogo";
 import { DangerZone } from "./DeleteOrganisation";
 import DialogManager from "./DialogManager";
+import SearchPanel from "./SearchPanel";
 import { NavItem, NavKey, NavSection, Sidebar, SidebarPanel } from "./Sidebar";
 import { MainView, ViewLink, buildQuery, parseQuery } from "./links";
 import {
@@ -563,6 +564,21 @@ export default function Dashboard({ me }: { me: Me }) {
   const viewLabel = tabDefs.find(([v]) => v === view)?.[1] || "";
   useEffect(() => { if (viewLabel) document.title = `${viewLabel} · ProdBoard`; }, [viewLabel]);
 
+  // ---- app-wide search (UI-10): Ctrl K, or Cmd K on a Mac ----
+  const [searchOpen, setSearchOpen] = useState(false);
+  const [mac, setMac] = useState(false);
+  useEffect(() => {
+    setMac(/Mac|iPhone|iPad/.test(navigator.platform));
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey || e.shiftKey || e.key.toLowerCase() !== "k") return;
+      e.preventDefault();
+      // Leave an open form or panel alone: it may hold unsaved work.
+      if (!document.querySelector('[role="dialog"],[role="alertdialog"]')) setSearchOpen(true);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, []);
+
   // ---- sidebar (UI-09) ----
   // Open by default where all five columns still fit beside it; after that, the
   // person's own choice is remembered.
@@ -690,7 +706,11 @@ export default function Dashboard({ me }: { me: Me }) {
         </button>
         <h1 className="viewtitle">{viewLabel || "ProdBoard"}</h1>
         <div className="spacer" />
-        {(canWrite || canOwnerCreate) && <button type="button" className="btn primary addtask" onClick={addTask}>+ Task</button>}
+        <button type="button" className="searchbtn" aria-haspopup="dialog" aria-keyshortcuts="Control+K Meta+K" title={`Search (${mac ? "⌘" : "Ctrl"} K)`} onClick={() => setSearchOpen(true)}>
+          <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7" /><path d="M20 20l-4-4" /></svg>
+          <span className="searchword">Search tasks and products</span> <kbd>{mac ? "⌘ K" : "Ctrl K"}</kbd>
+        </button>
+        {(canWrite || canOwnerCreate) && <button type="button" className="btn primary addtask" onClick={addTask}>+<span className="addword"> Task</span></button>}
         <button className="bellbtn" onClick={() => { setNotifOpen((o) => !o); }} title="Notifications" aria-label={`Notifications${notifUnread ? `, ${notifUnread} unread` : ""}`}>
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9" /><path d="M13.7 21a2 2 0 0 1-3.4 0" /></svg>
           {notifUnread > 0 ? <span className="bellcount">{notifUnread > 9 ? "9+" : notifUnread}</span> : null}
@@ -769,7 +789,7 @@ export default function Dashboard({ me }: { me: Me }) {
             </>
           ) : FILTER_VIEWS.includes(view) ? (
             <>
-              <input type="search" className="ctlsearch" aria-label="Search tasks" placeholder="Search tasks…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
+              <input type="search" className="ctlsearch" aria-label="Filter this view by text" placeholder="Filter this view…" value={filters.q} onChange={(e) => setFilters({ ...filters, q: e.target.value })} />
               <FilterMenu count={activeFilters.length} canClear={activeFilters.length > 0 || !!filters.q} onClear={() => { setFilters(EMPTY_FILTERS); setAsOf(""); }}>
                 <div className="fpfield"><label htmlFor="flt-team">Team</label><select id="flt-team" value={filters.team} onChange={(e) => setFilters({ ...filters, team: e.target.value })}><option value="">All teams</option>{teamOptions.map((t) => <option key={t} value={t}>{t}</option>)}</select></div>
                 <div className="fpfield"><label htmlFor="flt-product">Product</label><select id="flt-product" value={filters.product} onChange={(e) => setFilters({ ...filters, product: e.target.value })}><option value="">{activeGroup ? "All in group" : "All products"}</option>{[...scopedProducts].sort((a, b) => productOption(a).localeCompare(productOption(b))).map((p) => <option key={p.id} value={p.id}>{productOption(p)}</option>)}</select></div>
@@ -861,6 +881,7 @@ export default function Dashboard({ me }: { me: Me }) {
       </div>
       </div>
       </div>
+      {searchOpen && <SearchPanel tasks={tasks} products={products} onClose={() => setSearchOpen(false)} onTask={(id) => { setDetailProduct(null); setDrawerTaskId(id); }} onProduct={setDetailProduct} />}
       {navPanel && <SidebarPanel onClose={() => setNavPanel(false)} logo={navLogo} sections={navSections} settings={navSettings} foot={navFoot} />}
 
       {taskModal.open && (
