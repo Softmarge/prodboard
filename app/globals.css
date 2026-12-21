@@ -148,7 +148,8 @@ select,input,textarea{font-family:inherit;font-size:inherit;color:var(--fg)}
 .asof-banner .tag{font-family:var(--mono);font-size:12px}
 
 /* ---- main ---- */
-main{padding:8px 16px 16px;max-width:1600px;margin:0 auto}
+/* Full width, so the views share the controls' left edge on every screen. */
+main{padding:8px 16px 16px}
 .empty{padding:48px 20px;text-align:center;color:var(--muted)}
 .empty h3{color:var(--fg);margin-bottom:6px}
 

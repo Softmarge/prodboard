@@ -140,8 +140,8 @@ export default function Landing({ signedIn }: { signedIn: boolean }) {
           <div className="lp-winbody">
             <div className="lp-tabs">
               <div className="lp-tabrow">
-                <span className="lp-tab-active">Main Board <span style={{ fontSize: 12, opacity: 0.8 }}>(5)</span></span>
-                <span className="lp-tab">My Products</span>
+                <span className="lp-tab-active">Board <span style={{ fontSize: 12, opacity: 0.8 }}>(5)</span></span>
+                <span className="lp-tab">My products</span>
                 <span className="lp-tab">Products</span>
                 <span className="lp-tab">Sheet</span>
                 <span className="lp-tab">Weekly report</span>

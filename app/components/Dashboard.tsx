@@ -49,7 +49,7 @@ type MainView = "board" | "myproducts" | "mytasks" | "myreviews" | "products" | 
 // A multi-capability user acts under one "hat" at a time. The mode is a UI lens;
 // the server still authorizes by the user's real capability.
 type Mode = "pm" | "owner" | "reviewer" | "viewer";
-const MODE_LABEL: Record<Mode, string> = { pm: "Manager", owner: "Task Owner", reviewer: "Reviewer", viewer: "Viewer" };
+const MODE_LABEL: Record<Mode, string> = { pm: "Manager", owner: "Task owner", reviewer: "Reviewer", viewer: "Viewer" };
 type BoardView = "kanban" | "list" | "grid";
 type Filters = { q: string; team: string; product: string; owner: string; sr: string; status: string; pm: string };
 const EMPTY_FILTERS: Filters = { q: "", team: "", product: "", owner: "", sr: "", status: "", pm: "" };
@@ -167,7 +167,7 @@ export default function Dashboard({ me }: { me: Me }) {
   const [presence, setPresence] = useState<PresenceMember[]>([]);
   const [presenceOpen, setPresenceOpen] = useState(false);
 
-  // Owner persona: My Tasks + claim-your-tasks reconciliation.
+  // Owner persona: My tasks + claim-your-tasks reconciliation.
   const [claimable, setClaimable] = useState<{ id: string; title: string; owner: string; productId: string | null }[]>([]);
   const [chosenMode, setChosenMode] = useState<Mode>(() => (ls("pdt_mode", "") as Mode) || "pm");
   const [claimOpen, setClaimOpen] = useState(false);
@@ -357,8 +357,8 @@ export default function Dashboard({ me }: { me: Me }) {
   const reviewsTasks = myReviewedTasks.length > 0;
 
   // The hats this user holds. A user with more than one gets a mode switcher and
-  // acts under one hat at a time (do owner work in Task Owner mode, confirm in PM
-  // mode). Default order is the priority order below: PM, Task Owner, Reviewer, Viewer.
+  // acts under one hat at a time (do owner work in Task owner mode, confirm in PM
+  // mode). Default order is the priority order below: PM, Task owner, Reviewer, Viewer.
   const hats = useMemo<Mode[]>(() => {
     const h: Mode[] = [];
     if (canManage) h.push("pm");
@@ -399,18 +399,18 @@ export default function Dashboard({ me }: { me: Me }) {
     setView(m === "owner" ? "mytasks" : m === "reviewer" ? "myreviews" : "board");
   }
 
-  // Tabs follow the active mode: PM mode shows the management tabs and Owner
-  // Feedbacks; Viewer mode the org-wide read-only tabs; Task Owner mode just My Tasks.
+  // Tabs follow the active mode: PM mode shows the management tabs and To
+  // confirm; Viewer mode the org-wide read-only tabs; Task owner mode just My tasks.
   const tabDefs = useMemo<[MainView, string][]>(() => {
-    if (mode === "owner") return [["mytasks", "My Tasks"]];
-    if (mode === "reviewer") return [["myreviews", "My Reviews"]];
-    if (mode === "viewer") return [["board", "Main Board"], ["products", "Products"], ["report", "Weekly report"], ["sheet", "Sheet"]];
+    if (mode === "owner") return [["mytasks", "My tasks"]];
+    if (mode === "reviewer") return [["myreviews", "My reviews"]];
+    if (mode === "viewer") return [["board", "Board"], ["products", "Products"], ["report", "Weekly report"], ["sheet", "Sheet"]];
     // pm mode
     const base: [MainView, string][] = pmScoped
-      ? [["board", "My Main Board"], ["myproducts", "My Products"], ["activity", "My Activity"]]
-      : [["board", "Main Board"], ["myproducts", "My Products"], ["products", "Products"], ["sheet", "Sheet"], ["report", "Weekly report"], ["activity", "Activity"]];
+      ? [["board", "My board"], ["myproducts", "My products"], ["activity", "My activity"]]
+      : [["board", "Board"], ["myproducts", "My products"], ["products", "Products"], ["sheet", "Sheet"], ["report", "Weekly report"], ["activity", "Activity"]];
     if (pendingForMe.length) base.push(["approvals", "Approvals"]);
-    base.push(["feedbacks", "Owner Feedbacks"]);
+    base.push(["feedbacks", "To confirm"]);
     return base;
   }, [mode, pmScoped, pendingForMe.length]);
   // Keep the active tab valid when the mode (and so the tab set) changes.
@@ -523,7 +523,7 @@ export default function Dashboard({ me }: { me: Me }) {
     if (asOf) header.push([`VIEW FROM ${fmtDate(asOf + "T12:00:00")} (close of business). Historical, not live`]);
     header.push(["Exported", new Date().toLocaleString(), asOf ? `As of ${asOf}` : "Live"]);
     header.push([]);
-    const rows: unknown[][] = [["Task", "Context", "Product", "Task Owner", "Start date", "Due date", "Status", "Latest update", "Priority", "Team", "Service request", "Blocker", "Created by", "Overdue"]];
+    const rows: unknown[][] = [["Task", "Context", "Product", "Task owner", "Start date", "Due date", "Status", "Latest update", "Priority", "Team", "Service request", "Blocker", "Created by", "Overdue"]];
     visible.slice().sort(cmpTasks).forEach((t) => {
       const e = effectiveStatus(t, asOf || null, activity); const lu = lastUpdateFor(t.id, activity);
       rows.push([t.title, t.context || "", dispName(t.productId), t.owner, isoToYMD(t.startDate), isoToYMD(t.dueDate), statusMeta(e.status).label, lu ? fmtTs(lu.ts) : "", `Level ${priorityOf(t)}`, t.team, t.serviceRequest || "", t.blocker || "", t.createdBy || "", e.overdue ? "Overdue" : ""]);
@@ -641,7 +641,7 @@ export default function Dashboard({ me }: { me: Me }) {
           {boardProduct ? (
             <>
               <button className="btn ghost sm" onClick={() => setProductBoardId(null)}>← {tabDefs.find(([v]) => v === view)?.[1] || "Back"}</button>
-              <div className="pbtitle">Product Board: <b>{productDisplay(boardProduct)}</b></div>
+              <div className="pbtitle">Product board: <b>{productDisplay(boardProduct)}</b></div>
               {boardProduct.decommissioned ? <span className="decbadge" style={{ margin: 0 }}>Decommissioned</span> : null}
               <span className="grow" />
               {pbView !== "kanban" && <SortSelect value={boardSort} onChange={pickSort} />}
@@ -1088,7 +1088,7 @@ function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; a
   return (
     <>
       {!tasks.length ? (
-        <div className="empty"><h3>No tasks in this product</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with + Task. It also appears on the Main Board."}</p></div>
+        <div className="empty"><h3>No tasks in this product</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with + Task. It also appears on the Board."}</p></div>
       ) : pbView === "kanban" ? <KanbanBoard showProduct={false} tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={canMoveTask} onOpenTask={onOpenTask} onMove={onMove} />
         : pbView === "grid" ? <GridBoard showProduct={false} tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />
         : <ListBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />}
@@ -1123,7 +1123,7 @@ function Sheet({ tasks, asOf, activity, dispName, onOpenTask }: { tasks: Task[];
   );
 }
 
-// ---------------- My Tasks (owner persona) ----------------
+// ---------------- My tasks (owner persona) ----------------
 function MyTasksView({ tasks, activity, asOf, cmpTasks, dispName, tview, onOpenTask, claimableCount, onClaim }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; tview: "list" | "grid"; onOpenTask: (id: string) => void; claimableCount: number; onClaim: () => void; }) {
   return (
     <>
@@ -1139,7 +1139,7 @@ function MyTasksView({ tasks, activity, asOf, cmpTasks, dispName, tview, onOpenT
   );
 }
 
-// ---------------- My Reviews (reviewer persona) ----------------
+// ---------------- My reviews (reviewer persona) ----------------
 function MyReviewsView({ tasks, activity, asOf, cmpTasks, dispName, tview, onOpenTask }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; tview: "list" | "grid"; onOpenTask: (id: string) => void; }) {
   return (
     <>
@@ -1387,7 +1387,7 @@ function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOp
             {canWrite && <button className="btn sm" onClick={onSettings}>Settings</button>}
           </div>
           {!list.length ? (
-            <div className="empty" style={{ padding: "30px 10px" }}><h3>No tasks under this product yet</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with the button above. It shows on the Main Board too."}</p></div>
+            <div className="empty" style={{ padding: "30px 10px" }}><h3>No tasks under this product yet</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with the button above. It shows on the Board too."}</p></div>
           ) : (
             <div className="pdlist">
               {list.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const c = hl.color(t.id); return (
@@ -1568,7 +1568,7 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
                 : <div className="ownerbadge off">Not on ProdBoard yet · invite them so they can review it</div>
             ) : null}
             {reviewerSel === "__new__" && <div style={{ marginTop: 6 }}><input value={reviewerNew} onChange={(e) => setReviewerNew(e.target.value)} placeholder="New reviewer name" /></div>}
-            <div className="hint" style={{ marginTop: 4 }}>A reviewer sees this task in My Reviews, can post review notes, and is notified when it is ready for review. Links to their account automatically once they are on ProdBoard.</div>
+            <div className="hint" style={{ marginTop: 4 }}>A reviewer sees this task in My reviews, can post review notes, and is notified when it is ready for review. Links to their account automatically once they are on ProdBoard.</div>
           </div>
           <div className="two">
             <div className={status !== "NOT_STARTED" ? "field req" : "field"}><label htmlFor="fld-start-date">Start date{status === "NOT_STARTED" ? <span className="hint"> (optional)</span> : null}</label><input id="fld-start-date" type="date" value={start} onChange={(e) => setStart(e.target.value)} /></div>
@@ -1664,7 +1664,7 @@ function OwnerPicker({ initialTab, current, onClose, onPick, onLinked }: {
           {err && <div className="err" role="alert" style={{ marginBottom: 8 }}>{err}</div>}
           {loadErr ? <div className="err" role="alert">{loadErr}</div> : !dir ? <div className="hint">Loading people…</div> : tab === "members" ? (
             <>
-              <div className="hint" style={{ marginBottom: 6 }}>People with a ProdBoard account in your organization. The task shows up in their My Tasks.</div>
+              <div className="hint" style={{ marginBottom: 6 }}>People with a ProdBoard account in your organization. The task shows up in their My tasks.</div>
               {members.length === 0 ? (
                 <div className="hint" style={{ padding: 10 }}>No one matches. <button type="button" className="linkbtn" onClick={() => { setNewName(q); setTab("new"); }}>Add “{q || "a new name"}” instead</button></div>
               ) : (
@@ -1891,7 +1891,7 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
                 </select>
                 <button className="btn sm" onClick={assignOwner} disabled={busy || !assignTo}>Link</button>
               </div>
-              <div className="hint" style={{ marginTop: 4 }}>Owner typed as “{task.owner}”. Link it to the right account so they get this in My Tasks.</div>
+              <div className="hint" style={{ marginTop: 4 }}>Owner typed as “{task.owner}”. Link it to the right account so they get this in My tasks.</div>
             </div>
           )}
           {canWrite && (
@@ -2700,7 +2700,7 @@ function NotificationPanel({ items, unread, onOpenItem, onMarkAll, onSettings, o
   );
 }
 
-// ---------------- Owner Feedbacks (PM) ----------------
+// ---------------- To confirm (PM) ----------------
 function FeedbacksView({ tasks, activity, dispName, onOpenTask }: { tasks: Task[]; activity: Activity[]; dispName: (id: string | null) => string; onOpenTask: (id: string) => void; }) {
   const list = [...tasks].sort((a, b) => (b.ownerDoneAt || "").localeCompare(a.ownerDoneAt || ""));
   return (
