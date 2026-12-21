@@ -164,6 +164,8 @@ main{padding:8px 16px 16px;max-width:1600px;margin:0 auto}
 .card .title{font-weight:600;min-width:0;line-height:1.3}
 .card .meta{display:flex;flex-wrap:wrap;gap:6px 10px;margin-top:8px;color:var(--muted);font-size:12px}
 .card .meta .who{color:var(--fg)}
+.card .due.late,.pdtask .due.late{color:color-mix(in srgb,var(--s-overdue) 80%,var(--fg));font-weight:600}
+.card .meta.oneline,.pdtask .meta.oneline{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 /* Newly created: accent border + bold title, no fill. The accent strength
    follows --new (1 at creation, decaying to 0 over 2h), so it fades out
    gradually. The card's left edge stays the status stripe. */
@@ -492,6 +494,8 @@ td .hldot{margin:0 auto}
 main:focus{outline:none}
 /* Task titles on cards and rows are buttons so the keyboard can reach and open every task. */
 .cardopen{all:unset;cursor:pointer;font:inherit;font-weight:600;color:inherit;line-height:1.3;overflow-wrap:anywhere}
+/* Cards stop a title at two lines; the task panel shows it in full. */
+.card .cardopen,.pdtask .title{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden;overflow-wrap:anywhere}
 .cardopen:focus-visible{outline:2px solid var(--accent);outline-offset:2px;border-radius:3px}
 .card:has(.cardopen:focus-visible),tr:has(.cardopen:focus-visible) td{box-shadow:0 0 0 2px var(--accent)}
 tr:has(.cardopen:focus-visible) td{box-shadow:inset 0 2px 0 var(--accent),inset 0 -2px 0 var(--accent)}

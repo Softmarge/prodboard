@@ -855,20 +855,18 @@ function timelineText(t: Task): string {
   if (start && due) return start !== due ? `${start} to ${due}` : due;
   return due || start;
 }
-function cardMeta(t: Task, dispName: (id: string | null) => string, overdue: boolean) {
+// What every card shows under its title: owner and due date, plus the product
+// (unless the board is for one product) and a one-line blocker when there is one.
+// Team, service request and start date are in the task panel.
+function CardMeta({ t, e, product }: { t: Task; e: Effective; product?: string }) {
   return (
     <>
       <div className="meta">
-        <span>{dispName(t.productId)}</span>
-        <span className="who">{t.owner || "-"}</span>
-        <span>{t.team}</span>
-        {t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : null}
+        {product ? <span>{product}</span> : null}
+        <span className="who">{t.owner || "No owner"}</span>
+        <span className={`tnum due${e.overdue ? " late" : ""}`}>{t.dueDate ? `Due ${fmtDate(t.dueDate)}` : "No due date"}</span>
       </div>
-      <div className="meta">
-        <span>Timeline:</span>
-        <span className="tnum" style={overdue ? { color: "color-mix(in srgb, var(--s-overdue) 80%, var(--fg))", fontWeight: 600 } : undefined}>{timelineText(t)}</span>
-      </div>
-      {t.blocker ? <div className="meta"><BlockerNote text={t.blocker} /></div> : null}
+      {t.blocker ? <div className="meta oneline" title={t.blocker}><BlockerNote text={t.blocker} /></div> : null}
     </>
   );
 }
@@ -970,8 +968,8 @@ function SortSelect({ value, onChange }: { value: string; onChange: (s: string) 
   );
 }
 
-function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, canWrite, canMoveTask, onOpenTask, onMove }: {
-  tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void;
+function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, showProduct = true, canWrite, canMoveTask, onOpenTask, onMove }: {
+  tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; showProduct?: boolean; canWrite: boolean; canMoveTask?: (t: Task) => boolean; onOpenTask: (id: string) => void; onMove: (id: string, ns: StatusKey) => void;
 }) {
   const hl = useHl();
   const [over, setOver] = useState<string | null>(null);
@@ -1000,9 +998,9 @@ function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, canWrite, canM
                     onDragStart={(ev) => { drag.current = t.id; try { ev.dataTransfer.setData("text/plain", t.id); ev.dataTransfer.effectAllowed = "move"; } catch {} }}
                     onDragEnd={() => { drag.current = null; }}
                     onClick={() => onOpenTask(t.id)}>
-                    <div className="tt-row"><button type="button" className="title cardopen">{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+                    <div className="tt-row"><button type="button" className="title cardopen" title={t.title}>{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
                     {e.overdue ? <div style={{ marginTop: 6 }}><Chip status="OVERDUE" /></div> : null}
-                    {cardMeta(t, dispName, e.overdue)}
+                    <CardMeta t={t} e={e} product={showProduct ? dispName(t.productId) : undefined} />
                   </div>
                 );
               })}
@@ -1029,16 +1027,16 @@ function newLevel(createdAt?: string): number {
   return 1 - age / NEW_WINDOW_MS;
 }
 
-function GridBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; onOpenTask: (id: string) => void; }) {
+function GridBoard({ tasks, activity, asOf, cmpTasks, dispName, showProduct = true, onOpenTask }: { tasks: Task[]; activity: Activity[]; asOf: string; cmpTasks: (a: Task, b: Task) => number; dispName: (id: string | null) => string; showProduct?: boolean; onOpenTask: (id: string) => void; }) {
   const hl = useHl();
   const arr = [...tasks].sort(cmpTasks);
   return (
     <div className="board-grid">
       {arr.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const c = hl.color(t.id); return (
         <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
-          <div className="tt-row"><button type="button" className="title cardopen">{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+          <div className="tt-row"><button type="button" className="title cardopen" title={t.title}>{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
           <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}><StatusChips e={e} />{t.pending ? <span className="awaitpill">Pending</span> : null}</div>
-          {cardMeta(t, dispName, e.overdue)}
+          <CardMeta t={t} e={e} product={showProduct ? dispName(t.productId) : undefined} />
         </div>
       ); })}
     </div>
@@ -1091,8 +1089,8 @@ function ProductBoard(props: { product?: Product; tasks: Task[]; asOf: string; a
     <>
       {!tasks.length ? (
         <div className="empty"><h3>No tasks in this product</h3><p>{product.decommissioned ? "This product is decommissioned." : "Add the first task with + Task. It also appears on the Main Board."}</p></div>
-      ) : pbView === "kanban" ? <KanbanBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={canMoveTask} onOpenTask={onOpenTask} onMove={onMove} />
-        : pbView === "grid" ? <GridBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />
+      ) : pbView === "kanban" ? <KanbanBoard showProduct={false} tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} canWrite={canWrite} canMoveTask={canMoveTask} onOpenTask={onOpenTask} onMove={onMove} />
+        : pbView === "grid" ? <GridBoard showProduct={false} tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />
         : <ListBoard tasks={tasks} activity={activity} asOf={asOf} cmpTasks={cmpTasks} dispName={dispName} onOpenTask={onOpenTask} />}
     </>
   );
@@ -1394,9 +1392,10 @@ function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOp
             <div className="pdlist">
               {list.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const c = hl.color(t.id); return (
                 <button key={t.id} className={`pdtask${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
-                  <div className="pdtask-top"><span className="title">{t.title}</span><span className="tt-actions"><StatusChips e={e} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+                  <div className="pdtask-top"><span className="title" title={t.title}>{t.title}</span><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+                  <div style={{ marginTop: 6 }}><StatusChips e={e} /></div>
                   {t.context ? <div className="ctxpreview">{t.context}</div> : null}
-                  <div className="meta"><span className="who">{t.owner || "-"}</span><span>{t.team}</span><span className="tnum"><span>Timeline:</span> {timelineText(t)}</span>{t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : null}</div>
+                  <CardMeta t={t} e={e} />
                 </button>
               ); })}
             </div>
@@ -1408,6 +1407,8 @@ function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOp
 }
 
 // ---------------- Task modal ----------------
+// Past this many characters a new task's title no longer fits a card's two lines.
+const LONG_TITLE = 70;
 function TaskModal({ editing, preProduct, preStatus, products, teamOptions, people, registered, srList, tasks, members = [], isAdmin = false, ownerMode = false, meName = "", pickProducts, involvedIds, onClose, onAddTeam, onSaved }: {
   editing: Task | null; preProduct: string | null; preStatus: StatusKey | null; products: Product[]; teamOptions: string[]; people: string[]; registered: Set<string>; srList: string[]; tasks: Task[]; members?: PresenceMember[]; isAdmin?: boolean;
   ownerMode?: boolean; meName?: string; pickProducts?: Product[]; involvedIds?: Set<string>;
@@ -1457,6 +1458,7 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
     return () => { el.removeAttribute("aria-invalid"); el.removeAttribute("aria-describedby"); };
   }, [errField]);
   const [confirmExit, setConfirmExit] = useState(false);
+  const longTitle = !editing && title.trim().length > LONG_TITLE;
 
   // Owner choices: people with an account first, then names typed on tasks that
   // have no account yet. A name linked from the picker counts as on ProdBoard.
@@ -1511,7 +1513,9 @@ function TaskModal({ editing, preProduct, preStatus, products, teamOptions, peop
             {srMode === "new" && <div style={{ marginTop: 8 }}><input value={srNew} onChange={(e) => setSrNew(e.target.value)} placeholder="e.g. SR-120 New service request" /></div>}
             <div className="hint" style={{ marginTop: 4 }}>A request can have several tasks. Group them under the same request.</div>
           </div>
-          <div className="field req"><label htmlFor="fld-task-outcome">Task (outcome)</label><input id="fld-task-outcome" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Ship USSD airtime purchase flow" /></div>
+          <div className="field req"><label htmlFor="fld-task-outcome">Task (outcome)</label><input id="fld-task-outcome" value={title} onChange={(e) => setTitle(e.target.value)} placeholder="e.g. Ship USSD airtime purchase flow" aria-describedby={longTitle ? "tm-longtitle" : undefined} />
+            <div role="status">{longTitle ? <div className="hint" id="tm-longtitle" style={{ marginTop: 4 }}>This is a long title, and cards show only two lines. Consider moving the detail to Context below.</div> : null}</div>
+          </div>
           <div className="field"><label htmlFor="fld-context-optional">Context (optional)</label><textarea id="fld-context-optional" value={context} onChange={(e) => setContext(e.target.value)} rows={3} placeholder="A short intro so stakeholders understand what this task is about and why it matters" /></div>
           <div className="field req"><label htmlFor="fld-product">Product</label><select id="fld-product" value={productId} disabled={lockProduct} onChange={(e) => setProductId(e.target.value)}>{liveProducts.length ? [...liveProducts].sort((a, b) => productOption(a).localeCompare(productOption(b))).map((p) => <option key={p.id} value={p.id}>{productOption(p)}</option>) : <option value="">No products yet</option>}</select>
             {ownerMode ? (involvedIds && productId && involvedIds.has(productId)
