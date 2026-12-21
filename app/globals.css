@@ -319,6 +319,12 @@ table.sheet .due.late{color:color-mix(in srgb,var(--s-overdue) 65%,var(--fg));fo
 .tt-actions{display:inline-flex;align-items:center;gap:6px;flex:none}
 .hldot{position:relative;width:18px;height:18px;border-radius:50%;border:1.5px solid var(--border-strong);background:transparent;color:var(--muted);display:inline-flex;align-items:center;justify-content:center;cursor:pointer;flex:none;padding:0}
 .hldot:hover{border-color:var(--accent)}
+/* A personal highlight: the filled dot and a thin top line. The dot's darker rim keeps pale colours visible. */
+.hldot.on{background:var(--hl);border-color:color-mix(in srgb,var(--hl) 35%,var(--fg))}
+.card.hl,.pdtask.hl{position:relative}
+.card.hl::before,.pdtask.hl::before{content:"";position:absolute;left:0;right:0;top:0;height:3px;background:var(--hl);border-top-right-radius:var(--radius-sm)}
+.rowbtn.hl td{box-shadow:inset 0 3px 0 var(--hl)}
+.rowbtn.hl.isnew td:first-child{box-shadow:inset 0 3px 0 var(--hl),inset 3px 0 0 var(--new-line)}
 td .hldot{margin:0 auto}
 .hlscrim{position:fixed;inset:0;z-index:70}
 .hlmenu{position:fixed;z-index:71;width:220px;background:var(--surface);border:1px solid var(--border-strong);border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.28);padding:6px;display:flex;flex-direction:column;gap:2px}
@@ -379,10 +385,13 @@ td .hldot{margin:0 auto}
 .card[draggable="true"]{cursor:grab}
 .card[draggable="true"]:active{cursor:grabbing}
 .tt-row{display:flex;justify-content:space-between;gap:8px;align-items:flex-start}
-.prbadge{font-size:10px;font-weight:700;letter-spacing:.3px;padding:1px 6px;border-radius:5px;white-space:nowrap;flex:none}
-.prbadge.p1{color:#fff;background:#e11d48}
-.prbadge.p2{color:#fff;background:#b45309}
-.prbadge.p3{color:var(--muted);background:transparent;border:1px solid var(--border-strong)}
+.prbadge{font-size:10px;font-weight:500;letter-spacing:.3px;padding:1px 6px;border-radius:5px;white-space:nowrap;flex:none}
+/* Neutral, so red stays for overdue. P1 stands out by weight. */
+.prbadge.p1{color:var(--fg);background:var(--surface-3);border:1px solid var(--border-strong);font-weight:700}
+.prbadge.p2{color:var(--muted);background:var(--surface-2);border:1px solid var(--border)}
+.prbadge.p3{color:var(--muted);background:transparent;border:1px solid var(--border)}
+.blockernote{position:relative;color:var(--fg)}
+.blockernote .flag{color:var(--s-blocked);margin-right:4px}
 .pgrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
 .pcard{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);padding:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:7px;min-width:0}
 .pcard.decom,.prowx.decom{opacity:.6}

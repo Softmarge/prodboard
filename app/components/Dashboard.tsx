@@ -43,13 +43,8 @@ type PresenceMember = { id: string; name: string; role: Role; lastSeenAt: string
 
 // Per-user task highlights, shared through context so deep card/row components
 // can read a task's color and open the picker without prop drilling.
-const HLContext = createContext<{ color: (id: string) => string | undefined; open: (id: string, e: React.MouseEvent) => void }>({ color: () => undefined, open: () => {} });
+const HLContext = createContext<{ color: (id: string) => string | undefined; name: (id: string) => string; open: (id: string, e: React.MouseEvent) => void }>({ color: () => undefined, name: () => "", open: () => {} });
 function useHl() { return useContext(HLContext); }
-// Low-alpha tint from a #rrggbb color, for row and card backgrounds.
-function hlTint(color?: string): string | undefined {
-  if (!color) return undefined;
-  return /^#[0-9a-fA-F]{6}$/.test(color) ? color + "2E" : color;
-}
 type MainView = "board" | "myproducts" | "mytasks" | "myreviews" | "products" | "sheet" | "report" | "activity" | "feedbacks" | "approvals";
 // A multi-capability user acts under one "hat" at a time. The mode is a UI lens;
 // the server still authorizes by the user's real capability.
@@ -81,6 +76,10 @@ function Chip({ status }: { status: string }) {
 // The real status, plus a separate Overdue tag when the task is late.
 function StatusChips({ e }: { e: Effective }) {
   return <span className="chips"><Chip status={e.status} />{e.overdue ? <Chip status="OVERDUE" /> : null}</span>;
+}
+// Why a task is stuck: a flag in the Blocked colour, with ordinary text.
+function BlockerNote({ text }: { text: string }) {
+  return <span className="blockernote"><span className="flag" aria-hidden="true">⚑</span><span className="sr-only">Blocker: </span>{text}</span>;
 }
 function PrBadge({ t }: { t: Task }) {
   const p = priorityOf(t);
@@ -301,7 +300,7 @@ export default function Dashboard({ me }: { me: Me }) {
     setHighlights((prev) => { const n = { ...prev }; if (color) n[taskId] = color; else delete n[taskId]; return n; });
     api("/api/highlights", { method: "POST", body: JSON.stringify({ taskId, color }) }).catch(() => {});
   }, []);
-  const hlCtx = useMemo(() => ({ color: (id: string) => highlights[id], open: (id: string, e: React.MouseEvent) => setHlMenu({ taskId: id, x: e.clientX, y: e.clientY }) }), [highlights]);
+  const hlCtx = useMemo(() => ({ color: (id: string) => highlights[id], name: (id: string) => hlPresets.find((p) => p.color.toLowerCase() === (highlights[id] || "").toLowerCase())?.name || "", open: (id: string, e: React.MouseEvent) => setHlMenu({ taskId: id, x: e.clientX, y: e.clientY }) }), [highlights, hlPresets]);
 
   // Presence: heartbeat and roster refresh on an interval.
   useEffect(() => {
@@ -869,7 +868,7 @@ function cardMeta(t: Task, dispName: (id: string | null) => string, overdue: boo
         <span>Timeline:</span>
         <span className="tnum" style={overdue ? { color: "color-mix(in srgb, var(--s-overdue) 80%, var(--fg))", fontWeight: 600 } : undefined}>{timelineText(t)}</span>
       </div>
-      {t.blocker ? <div className="meta"><span style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</span></div> : null}
+      {t.blocker ? <div className="meta"><BlockerNote text={t.blocker} /></div> : null}
     </>
   );
 }
@@ -996,12 +995,12 @@ function KanbanBoard({ tasks, activity, asOf, cmpTasks, dispName, canWrite, canM
                 const e = effectiveStatus(t, asOf || null, activity);
                 const c = hl.color(t.id);
                 return (
-                  <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}`} draggable={canDrag && (!canMoveTask || canMoveTask(t))}
-                    style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${e.overdue ? "--s-overdue" : statusMeta(e.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }}
+                  <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} draggable={canDrag && (!canMoveTask || canMoveTask(t))}
+                    style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { ["--hl" as string]: c } : {}) }}
                     onDragStart={(ev) => { drag.current = t.id; try { ev.dataTransfer.setData("text/plain", t.id); ev.dataTransfer.effectAllowed = "move"; } catch {} }}
                     onDragEnd={() => { drag.current = null; }}
                     onClick={() => onOpenTask(t.id)}>
-                    <div className="tt-row"><button type="button" className="title cardopen">{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+                    <div className="tt-row"><button type="button" className="title cardopen">{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
                     {e.overdue ? <div style={{ marginTop: 6 }}><Chip status="OVERDUE" /></div> : null}
                     {cardMeta(t, dispName, e.overdue)}
                   </div>
@@ -1036,8 +1035,8 @@ function GridBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { 
   return (
     <div className="board-grid">
       {arr.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const c = hl.color(t.id); return (
-        <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
-          <div className="tt-row"><button type="button" className="title cardopen">{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+        <div key={t.id} className={`card${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
+          <div className="tt-row"><button type="button" className="title cardopen">{t.title}</button><span className="tt-actions"><PrBadge t={t} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
           <div style={{ marginTop: 6, display: "flex", gap: 6, alignItems: "center" }}><StatusChips e={e} />{t.pending ? <span className="awaitpill">Pending</span> : null}</div>
           {cardMeta(t, dispName, e.overdue)}
         </div>
@@ -1055,10 +1054,10 @@ function ListBoard({ tasks, activity, asOf, cmpTasks, dispName, onOpenTask }: { 
         <thead><tr><th><span className="sr-only">Highlight</span></th><th>Pri</th><th>Task</th><th>Product</th><th>Owner</th><th>Team</th><th>Status</th><th>Timeline</th><th>Request</th><th>Last update</th></tr></thead>
         <tbody>
           {arr.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const lu = lastUpdateFor(t.id, activity); const c = hl.color(t.id); return (
-            <tr key={t.id} className={`rowbtn${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
-              <td><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></td>
+            <tr key={t.id} className={`rowbtn${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
+              <td><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></td>
               <td><PrBadge t={t} /></td>
-              <td><div className="title"><button type="button" className="cardopen">{t.title}</button>{t.pending ? <span className="awaitpill" style={{ marginLeft: 6 }}>Pending</span> : null}</div>{t.blocker ? <div className="hint" style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</div> : null}</td>
+              <td><div className="title"><button type="button" className="cardopen">{t.title}</button>{t.pending ? <span className="awaitpill" style={{ marginLeft: 6 }}>Pending</span> : null}</div>{t.blocker ? <div className="hint"><BlockerNote text={t.blocker} /></div> : null}</td>
               <td>{dispName(t.productId)}</td><td>{t.owner || "-"}</td><td>{t.team}</td>
               <td><StatusChips e={e} /></td>
               <td className={`tnum due ${e.overdue ? "late" : ""}`}>{timelineText(t)}</td>
@@ -1110,9 +1109,9 @@ function Sheet({ tasks, asOf, activity, dispName, onOpenTask }: { tasks: Task[];
         <thead><tr><th><span className="sr-only">Highlight</span></th><th>Task</th><th>Product</th><th>Team</th><th>Owner</th><th>Status</th><th>Timeline</th><th>Request</th><th>Last update</th></tr></thead>
         <tbody>
           {sorted.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const lu = lastUpdateFor(t.id, activity); const c = hl.color(t.id); return (
-            <tr key={t.id} className={`rowbtn${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
-              <td><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></td>
-              <td><div className="title"><button type="button" className="cardopen">{t.title}</button></div>{t.blocker ? <div className="hint" style={{ color: "var(--s-overdue)" }}>⚑ {t.blocker}</div> : null}</td>
+            <tr key={t.id} className={`rowbtn${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
+              <td><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></td>
+              <td><div className="title"><button type="button" className="cardopen">{t.title}</button></div>{t.blocker ? <div className="hint"><BlockerNote text={t.blocker} /></div> : null}</td>
               <td>{dispName(t.productId)}</td><td>{t.team}</td><td>{t.owner || "-"}</td>
               <td><StatusChips e={e} /></td>
               <td className={`tnum due ${e.overdue ? "late" : ""}`}>{timelineText(t)}</td>
@@ -1394,8 +1393,8 @@ function ProductDetail({ product, tasks, activity, asOf, canWrite, onClose, onOp
           ) : (
             <div className="pdlist">
               {list.map((t) => { const e = effectiveStatus(t, asOf || null, activity); const c = hl.color(t.id); return (
-                <button key={t.id} className={`pdtask${newLevel(t.createdAt) ? " isnew" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { background: hlTint(c) } : {}) }} onClick={() => onOpenTask(t.id)}>
-                  <div className="pdtask-top"><span className="title">{t.title}</span><span className="tt-actions"><StatusChips e={e} /><HighlightDot color={c} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
+                <button key={t.id} className={`pdtask${newLevel(t.createdAt) ? " isnew" : ""}${c ? " hl" : ""}`} style={{ ["--new" as string]: newLevel(t.createdAt) || undefined, ["--sc" as string]: `var(${statusMeta(e.status).colorVar})`, ...(c ? { ["--hl" as string]: c } : {}) }} onClick={() => onOpenTask(t.id)}>
+                  <div className="pdtask-top"><span className="title">{t.title}</span><span className="tt-actions"><StatusChips e={e} /><HighlightDot color={c} name={hl.name(t.id)} onClick={(ev) => hl.open(t.id, ev)} /></span></div>
                   {t.context ? <div className="ctxpreview">{t.context}</div> : null}
                   <div className="meta"><span className="who">{t.owner || "-"}</span><span>{t.team}</span><span className="tnum"><span>Timeline:</span> {timelineText(t)}</span>{t.serviceRequest ? <span className="sr">{t.serviceRequest}</span> : null}</div>
                 </button>
@@ -1853,7 +1852,7 @@ function TaskDrawer({ task, activity, dispName, asOf, canWrite, ownerActing, rev
             <span className="k">Start</span><span className="v tnum">{fmtDate(task.startDate)}</span>
             <span className="k">Due</span><span className="v tnum" style={e.overdue ? { color: "color-mix(in srgb, var(--s-overdue) 80%, var(--fg))", fontWeight: 600 } : undefined}>{fmtDate(task.dueDate)}</span>
             {task.serviceRequest ? <><span className="k">Request</span><span className="v"><span className="sr">{task.serviceRequest}</span></span></> : null}
-            {task.blocker ? <><span className="k">Blocker</span><span className="v" style={{ color: "var(--s-overdue)" }}>{task.blocker}</span></> : null}
+            {task.blocker ? <><span className="k">Blocker</span><span className="v"><BlockerNote text={task.blocker} /></span></> : null}
             <span className="k">Created by</span><span className="v">{task.createdBy || "-"} <span className="hint">{task.createdAt ? fmtTs(task.createdAt) : ""}</span></span>
           </div>
           {!asOf && <RequestUpdateBox task={task} onSent={onPosted} />}
@@ -2596,11 +2595,11 @@ function GroupsModal({ groups, products, tasks, onClose, onChanged, onActivate, 
 }
 
 // ---------------- Highlights & presence ----------------
-function HighlightDot({ color, onClick }: { color?: string; onClick: (e: React.MouseEvent) => void }) {
+function HighlightDot({ color, name, onClick }: { color?: string; name?: string; onClick: (e: React.MouseEvent) => void }) {
   return (
-    <button type="button" className="hldot" aria-label={color ? "Change highlight" : "Highlight task"} title="Highlight"
+    <button type="button" className={`hldot${color ? " on" : ""}`} aria-label={color ? `Highlighted${name ? `: ${name}` : ""}. Change highlight` : "Highlight task"} title={color && name ? `Highlight: ${name}` : "Highlight"}
       onClick={(e) => { e.stopPropagation(); onClick(e); }}
-      style={color ? { background: color, borderColor: color } : undefined}>
+      style={color ? { ["--hl" as string]: color } : undefined}>
       {!color && <svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2.4} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h16" /><path d="M14 4l6 6-9 9H5v-6z" /></svg>}
     </button>
   );
